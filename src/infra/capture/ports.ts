@@ -48,6 +48,8 @@ export interface AnalyzeInput {
   context: unknown;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   question: string;
+  /** Si es true, fuerza respuesta JSON pura en el proveedor de IA. */
+  json?: boolean;
 }
 export interface AnalyzeOutput { text: string; usage: ExtractUsage; provider: string; model: string }
 export interface Analyst {
