@@ -47,8 +47,12 @@ const modules = z.object({
   loans: z.boolean(),
   plan: z.boolean(),
 }).strict();
+/** Categorización inteligente al registrar movimientos (apagada por defecto: solo sugiere). */
+const categorization = z.object({
+  autoCategorize: z.boolean(),
+}).strict();
 
-export const SECTIONS = { dashboard, notifications, capture, security, backup, modules } as const;
+export const SECTIONS = { dashboard, notifications, capture, security, backup, modules, categorization } as const;
 export type SectionName = keyof typeof SECTIONS;
 export type Preferences = { [K in SectionName]: z.infer<(typeof SECTIONS)[K]> };
 
@@ -62,6 +66,7 @@ export const DEFAULTS: Preferences = {
   security: { lockAfterSeconds: 60 },
   backup: { frequency: 'weekly', keep: 2 },
   modules: { services: true, people: true, loans: true, plan: true },
+  categorization: { autoCategorize: false },
 };
 
 /** Todas las tarjetas siempre presentes y en el orden guardado; las que faltan quedan al final, desactivadas. */
@@ -83,6 +88,6 @@ export function resolvePreferences(stored: unknown): Preferences {
 }
 
 export const preferencesPatch = z.object({
-  dashboard: dashboard.optional(), notifications: notifications.optional(), capture: capture.optional(), security: security.optional(), backup: backup.optional(), modules: modules.optional(),
+  dashboard: dashboard.optional(), notifications: notifications.optional(), capture: capture.optional(), security: security.optional(), backup: backup.optional(), modules: modules.optional(), categorization: categorization.optional(),
 }).strict().refine((v) => Object.keys(v).length > 0, 'No hay nada que guardar');
 export type PreferencesPatch = z.infer<typeof preferencesPatch>;

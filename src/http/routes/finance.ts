@@ -9,6 +9,7 @@ import * as ledger from '../../application/loanLedger.js';
 import * as reconciliation from '../../application/reconciliation.js';
 import * as recurring from '../../application/recurring.js';
 import * as operations from '../../application/operations.js';
+import * as smartCategory from '../../application/smartCategory.js';
 import { ifMatch, parse, withCtx, withIdempotency, type HttpDeps } from '../context.js';
 import * as s from '../schemas.js';
 
@@ -317,6 +318,10 @@ export function financeRoutes(app: FastifyInstance, deps: HttpDeps) {
   app.post('/categories/:id/restore', async (req) => {
     const { id } = parse(idParam, req.params);
     return withCtx(deps, req, (ctx) => categories.restoreCategory(ctx, id));
+  });
+  app.post('/categories/suggest', async (req) => {
+    const body = parse(s.smartCategorySuggest, req.body);
+    return withCtx(deps, req, (ctx) => smartCategory.suggestSmartCategories(ctx, body, deps.analyst));
   });
 
   // ---------- Reglas de clasificación ----------
