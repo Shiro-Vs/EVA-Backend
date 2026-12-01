@@ -2735,6 +2735,11 @@
                       }
                     ]
                   },
+                  "capacity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50
+                  },
                   "color": {
                     "anyOf": [
                       {
@@ -13085,6 +13090,42 @@
                       "keep"
                     ],
                     "additionalProperties": false
+                  },
+                  "modules": {
+                    "type": "object",
+                    "properties": {
+                      "services": {
+                        "type": "boolean"
+                      },
+                      "people": {
+                        "type": "boolean"
+                      },
+                      "loans": {
+                        "type": "boolean"
+                      },
+                      "plan": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "services",
+                      "people",
+                      "loans",
+                      "plan"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "categorization": {
+                    "type": "object",
+                    "properties": {
+                      "autoCategorize": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "autoCategorize"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "additionalProperties": false
@@ -18358,6 +18399,86 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND (también para recursos de otro usuario)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR u otro error de negocio (ver docs 13 §3)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/categories/suggest": {
+      "post": {
+        "tags": [
+          "Categorías"
+        ],
+        "summary": "Sugerencia híbrida de categorías y subcategorías (nombres, historial e IA)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "income",
+                      "expense"
+                    ]
+                  },
+                  "useAi": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK"
