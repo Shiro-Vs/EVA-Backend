@@ -241,6 +241,27 @@ export const smartCategorySuggest = z.object({
   useAi: z.boolean().optional(),
 }).strict();
 
+export const receivableListQuery = z.object({
+  status: z.enum(['open', 'paid', 'cancelled']).optional(),
+  contactId: uuid.optional(),
+});
+export const receivableCreate = z.object({
+  contactId: uuid.nullish(),
+  counterpartyName: optText(100),
+  concept: text(140),
+  amount: money,
+  categoryId: uuid.nullish(),
+  earnedOn: isoDate.optional(),
+  dueDate: isoDate.nullish(),
+  note: optText(240),
+}).strict();
+export const receivableCollect = z.object({
+  accountId: uuid,
+  amount: money.optional(),
+  paidOn: isoDate.optional(),
+  note: optText(200),
+}).strict();
+
 const ruleFields = {
   name: text(80),
   priority: z.number().int().min(0).max(100000).optional(),

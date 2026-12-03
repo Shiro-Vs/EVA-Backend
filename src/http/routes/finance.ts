@@ -9,6 +9,7 @@ import * as ledger from '../../application/loanLedger.js';
 import * as reconciliation from '../../application/reconciliation.js';
 import * as recurring from '../../application/recurring.js';
 import * as operations from '../../application/operations.js';
+import * as receivables from '../../application/receivables.js';
 import * as smartCategory from '../../application/smartCategory.js';
 import { ifMatch, parse, withCtx, withIdempotency, type HttpDeps } from '../context.js';
 import * as s from '../schemas.js';
@@ -359,5 +360,35 @@ export function financeRoutes(app: FastifyInstance, deps: HttpDeps) {
   app.post('/classification/apply', async (req, reply) => {
     const body = parse(s.classificationApply, req.body);
     return withIdempotency(deps, req, reply, 'POST /classification/apply', body, async (ctx) => ({ status: 200, body: await classification.applyRules(ctx, body) }));
+  });
+
+  // ---------- Cuentas por cobrar ----------
+  app.get('/receivables', async (req) => {
+    const q = parse(s.receivableListQuery, req.query);
+    return { items: await withCtx(deps, req, (ctx) => receivables.listReceivables(ctx, q)) };
+  });
+  app.post('/receivables', async (req, reply) => {
+    const body = parse(s.receivableCreate, req.body);
+    reply.code(201);
+    return withCtx(deps, req, (ctx) => receivables.createReceivable(ctx, body));
+  });
+  app.get('/receivables/:id', async (req) => {
+    const { id } = parse(idParam, req.params);
+    return withCtx(deps, req, (ctx) => receivables.getReceivable(ctx, id));
+  });
+  app.post('/receivables/:id/collect', async (req, reply) => {
+    const { id } = parse(idParam, req.params);
+    const body = parse(s.receivableCollect, req.body);
+    return withIdempotency(deps, req, reply, `POST /receivables/${id}/collect`, body, async (ctx) => ({ status: 201, body: await receivables.collectReceivable(ctx, id, body) }));
+  });
+  app.post('/receivables/:id/cancel', async (req) => {
+    const { id } = parse(idParam, req.params);
+    const body = parse(s.reasonBody, req.body);
+    return withCtx(deps, req, (ctx) => receivables.cancelReceivable(ctx, id, body.reason));
+  });
+  app.post('/receivable-payments/:id/reverse', async (req, reply) => {
+    const { id } = parse(idParam, req.params);
+    const body = parse(s.reasonBody, req.body);
+    return withIdempotency(deps, req, reply, `POST /receivable-payments/${id}/reverse`, body, async (ctx) => ({ status: 200, body: await receivables.reverseReceivablePayment(ctx, id, body.reason) }));
   });
 }
