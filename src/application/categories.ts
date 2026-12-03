@@ -7,21 +7,34 @@ import { ts, type Ctx } from './context.js';
 /** Categorías sugeridas al crear el perfil (12 §11): editables y archivables, sin importar saldos ni historial. */
 export const SUGGESTED_CATEGORIES = ['Servicios', 'Comida', 'Transporte', 'Tecnología', 'Salud', 'Ocio', 'Hogar', 'Otros', 'Minigastos'] as const;
 
+export type CategoryKind = 'expense' | 'income' | 'both';
+
 export async function seedCategories(trx: Trx, ownerId: string) {
-  for (const name of SUGGESTED_CATEGORIES) {
-    await sql`insert into category (owner_id, name) values (${ownerId}, ${name}) on conflict do nothing`.execute(trx);
+  for (let i = 0; i < SUGGESTED_CATEGORIES.length; i++) {
+    await sql`insert into category (owner_id, name, sort_order) values (${ownerId}, ${SUGGESTED_CATEGORIES[i]!}, ${i}) on conflict do nothing`.execute(trx);
   }
 }
 
-interface Row { id: string; parent_id: string | null; name: string; icon: string | null; color: string | null; status: string; version: number; created_at: unknown }
+interface Row { id: string; parent_id: string | null; name: string; icon: string | null; color: string | null; kind: CategoryKind; sort_order: number; status: string; version: number; created_at: unknown }
 
-const node = (r: Row) => ({ id: r.id, parentId: r.parent_id, name: r.name, icon: r.icon, color: r.color, status: r.status, version: r.version, createdAt: ts(r.created_at) });
+const node = (r: Row) => ({
+  id: r.id,
+  parentId: r.parent_id,
+  name: r.name,
+  icon: r.icon,
+  color: r.color,
+  kind: r.kind,
+  sortOrder: r.sort_order,
+  status: r.status,
+  version: r.version,
+  createdAt: ts(r.created_at),
+});
 
-/** Árbol de dos niveles (D-29): categoría → subcategorías. */
+/** Árbol de dos niveles (D-29): categoría → subcategorías, respetando el orden personalizado. */
 export async function listCategories(ctx: Ctx, status?: string) {
   const all = await rows<Row>(ctx.trx, status
-    ? sql<Row>`select id, parent_id, name, icon, color, status, version, created_at from category where owner_id = ${ctx.ownerId} and status = ${status} order by lower(name)`
-    : sql<Row>`select id, parent_id, name, icon, color, status, version, created_at from category where owner_id = ${ctx.ownerId} order by lower(name)`);
+    ? sql<Row>`select id, parent_id, name, icon, color, kind, sort_order, status, version, created_at from category where owner_id = ${ctx.ownerId} and status = ${status} order by sort_order asc, lower(name) asc`
+    : sql<Row>`select id, parent_id, name, icon, color, kind, sort_order, status, version, created_at from category where owner_id = ${ctx.ownerId} order by sort_order asc, lower(name) asc`);
   const byParent = new Map<string, Row[]>();
   for (const r of all) if (r.parent_id) byParent.set(r.parent_id, [...(byParent.get(r.parent_id) ?? []), r]);
   const present = new Set(all.map((r) => r.id));
@@ -30,7 +43,7 @@ export async function listCategories(ctx: Ctx, status?: string) {
 }
 
 async function load(ctx: Ctx, id: string) {
-  const c = await one<Row>(ctx.trx, sql<Row>`select id, parent_id, name, icon, color, status, version, created_at from category where owner_id = ${ctx.ownerId} and id = ${id} for update`);
+  const c = await one<Row>(ctx.trx, sql<Row>`select id, parent_id, name, icon, color, kind, sort_order, status, version, created_at from category where owner_id = ${ctx.ownerId} and id = ${id} for update`);
   if (!c) throw notFound('Category');
   return c;
 }
@@ -42,37 +55,58 @@ async function assertNameFree(ctx: Ctx, parentId: string | null, name: string, e
   if (dup) throw conflict('CATEGORY_NAME_EXISTS', 'Ya existe una categoría con ese nombre en este nivel');
 }
 
-export async function createCategory(ctx: Ctx, i: { name: string; parentId?: string | null; icon?: string | null; color?: string | null }) {
+export async function createCategory(ctx: Ctx, i: { name: string; parentId?: string | null; icon?: string | null; color?: string | null; kind?: CategoryKind }) {
   const name = i.name.trim();
+  let inheritedKind: CategoryKind = i.kind ?? 'both';
   if (i.parentId) {
     const p = await load(ctx, i.parentId);
     if (p.parent_id) throw unprocessable('CATEGORY_DEPTH_EXCEEDED', 'Solo hay dos niveles: categoría y subcategoría');
     if (p.status !== 'active') throw unprocessable('CATEGORY_ARCHIVED', 'La categoría padre está archivada');
+    if (!i.kind) inheritedKind = p.kind;
   }
   await assertNameFree(ctx, i.parentId ?? null, name);
+  const maxOrder = await one<{ m: number | null }>(ctx.trx, i.parentId
+    ? sql<{ m: number | null }>`select max(sort_order) as m from category where owner_id = ${ctx.ownerId} and parent_id = ${i.parentId}`
+    : sql<{ m: number | null }>`select max(sort_order) as m from category where owner_id = ${ctx.ownerId} and parent_id is null`);
+  const nextOrder = (maxOrder?.m ?? -1) + 1;
   const r = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
-    insert into category (owner_id, parent_id, name, icon, color) values (${ctx.ownerId}, ${i.parentId ?? null}, ${name}, ${i.icon ?? null}, ${i.color ?? null}) returning id`);
-  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'category.create', entityType: 'category', entityId: r!.id, changes: { name, parentId: i.parentId ?? null } });
+    insert into category (owner_id, parent_id, name, icon, color, kind, sort_order)
+    values (${ctx.ownerId}, ${i.parentId ?? null}, ${name}, ${i.icon ?? null}, ${i.color ?? null}, ${inheritedKind}, ${nextOrder})
+    returning id`);
+  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'category.create', entityType: 'category', entityId: r!.id, changes: { name, parentId: i.parentId ?? null, kind: inheritedKind } });
   return getCategory(ctx, r!.id);
 }
 
 export async function getCategory(ctx: Ctx, id: string) {
-  const c = await one<Row>(ctx.trx, sql<Row>`select id, parent_id, name, icon, color, status, version, created_at from category where owner_id = ${ctx.ownerId} and id = ${id}`);
+  const c = await one<Row>(ctx.trx, sql<Row>`select id, parent_id, name, icon, color, kind, sort_order, status, version, created_at from category where owner_id = ${ctx.ownerId} and id = ${id}`);
   if (!c) throw notFound('Category');
   return node(c);
 }
 
-/** Renombrar no rompe el historial: todo se enlaza por id (RN-CL01). */
-export async function patchCategory(ctx: Ctx, id: string, version: number, p: { name?: string; icon?: string | null; color?: string | null }) {
+/** Renombrar o cambiar ícono, color o tipo no rompe el historial: todo se enlaza por id (RN-CL01). */
+export async function patchCategory(ctx: Ctx, id: string, version: number, p: { name?: string; icon?: string | null; color?: string | null; kind?: CategoryKind }) {
   const c = await load(ctx, id);
   if (c.version !== version) throw conflict('CONFLICT_VERSION', 'The category was modified; reload and retry');
   const name = p.name === undefined ? c.name : p.name.trim();
   if (name.toLowerCase() !== c.name.toLowerCase()) await assertNameFree(ctx, c.parent_id, name, id);
+  const nextKind = p.kind ?? c.kind;
   await sql`
-    update category set name = ${name}, icon = ${p.icon === undefined ? c.icon : p.icon}, color = ${p.color === undefined ? c.color : p.color}
+    update category set name = ${name}, icon = ${p.icon === undefined ? c.icon : p.icon}, color = ${p.color === undefined ? c.color : p.color}, kind = ${nextKind}
     where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
-  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'category.update', entityType: 'category', entityId: id, changes: { before: c.name, after: name } });
+  if (!c.parent_id && p.kind !== undefined && p.kind !== c.kind) {
+    await sql`update category set kind = ${nextKind} where owner_id = ${ctx.ownerId} and parent_id = ${id}`.execute(ctx.trx);
+  }
+  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'category.update', entityType: 'category', entityId: id, changes: { before: c.name, after: name, kind: nextKind } });
   return getCategory(ctx, id);
+}
+
+/** Reordena categorías (principales o hermanas dentro de una misma padre) según la posición en `ids`. */
+export async function reorderCategories(ctx: Ctx, ids: string[]) {
+  for (let idx = 0; idx < ids.length; idx++) {
+    await sql`update category set sort_order = ${idx} where owner_id = ${ctx.ownerId} and id = ${ids[idx]!}`.execute(ctx.trx);
+  }
+  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'category.reorder', entityType: 'category', entityId: ids[0] ?? ctx.ownerId, changes: { count: ids.length } });
+  return listCategories(ctx);
 }
 
 /** Archivar conserva el historial; una categoría archivada ya no se ofrece para clasificar. Archivar una raíz archiva sus subcategorías. */

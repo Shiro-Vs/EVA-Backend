@@ -324,6 +324,10 @@ export function financeRoutes(app: FastifyInstance, deps: HttpDeps) {
     const body = parse(s.smartCategorySuggest, req.body);
     return withCtx(deps, req, (ctx) => smartCategory.suggestSmartCategories(ctx, body, deps.analyst));
   });
+  app.post('/categories/reorder', async (req) => {
+    const body = parse(s.categoryReorder, req.body);
+    return { items: await withCtx(deps, req, (ctx) => categories.reorderCategories(ctx, body.ids)) };
+  });
 
   // ---------- Reglas de clasificación ----------
   app.get('/classification-rules', async (req) => {

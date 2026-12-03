@@ -232,8 +232,10 @@ export const installmentPurchase = z.object({
 }).strict();
 export const advisorQuery = z.object({ date: isoDate.optional() });
 
-export const categoryCreate = z.object({ name: text(60), parentId: uuid.nullish(), icon: optText(40), color: optText(20) }).strict();
-export const categoryPatch = z.object({ name: text(60).optional(), icon: optText(40), color: optText(20) }).strict();
+const categoryKind = z.enum(['expense', 'income', 'both']);
+export const categoryCreate = z.object({ name: text(60), parentId: uuid.nullish(), icon: optText(40), color: optText(20), kind: categoryKind.optional() }).strict();
+export const categoryPatch = z.object({ name: text(60).optional(), icon: optText(40), color: optText(20), kind: categoryKind.optional() }).strict();
+export const categoryReorder = z.object({ ids: z.array(uuid).min(1).max(200) }).strict();
 export const categoryListQuery = z.object({ status: z.enum(['active', 'archived']).optional() });
 export const smartCategorySuggest = z.object({
   text: z.string().trim().min(1).max(200),
