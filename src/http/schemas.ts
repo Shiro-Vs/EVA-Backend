@@ -253,7 +253,12 @@ export const receivableCreate = z.object({
   categoryId: uuid.nullish(),
   earnedOn: isoDate.optional(),
   dueDate: isoDate.nullish(),
+  remindDaysBefore: z.number().int().min(0).max(30).nullish(),
   note: optText(240),
+}).strict();
+export const receivablePatch = z.object({
+  dueDate: isoDate.nullish(),
+  remindDaysBefore: z.number().int().min(0).max(30).nullish(),
 }).strict();
 export const receivableCollect = z.object({
   accountId: uuid,

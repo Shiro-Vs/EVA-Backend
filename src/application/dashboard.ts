@@ -215,7 +215,7 @@ export async function dashboard(ctx: Ctx) {
 
 const GENERIC: Record<string, string> = {
   renewal: 'Tienes renovaciones próximas', collection: 'Tienes cobros por revisar', recurring: 'Tienes movimientos recurrentes por decidir', loan: 'Tienes cuotas de préstamo próximas',
-  card: 'Tienes un pago de tarjeta próximo', budget: 'Un presupuesto necesita tu atención', capture: 'Tienes propuestas por revisar',
+  card: 'Tienes un pago de tarjeta próximo', budget: 'Un presupuesto necesita tu atención', capture: 'Tienes propuestas por revisar', receivable: 'Tienes una cuenta por cobrar próxima',
 };
 
 interface Reminder { id: string; kind: string; dueDate: string | null; overdue: boolean; title: string; detail: string | null; route: string; count: number; fireAt: string[] }
@@ -290,6 +290,46 @@ export async function reminders(ctx: Ctx, horizonDays = 14) {
   }
   if (k.budget.enabled) for (const b of await listBudgets(ctx)) if (b.current.level !== null) items.push(mk('budget', `budget:${b.id}:${b.current.period.start}:${b.current.level}`, null, 1, `${b.name} al ${b.current.percent ?? 0} %`, `/budgets/${b.id}`, nextDailySlot()));
   if (k.capture.enabled) { const c = await capturePending(ctx); if (c.pendingProposals > 0) items.push(mk('capture', 'capture:pending', null, c.pendingProposals, `${c.pendingProposals} propuesta(s) por revisar`, '/capture', nextDailySlot())); }
+
+  // Cuentas por cobrar con recordatorio configurado por el usuario.
+  const recUntil = formatISO(addDays(ctx.today, horizonDays + 30));
+  const recRows = await rows<{
+    id: string; counterparty_name: string; contact_name: string | null; concept: string;
+    due_date: string; remind_days_before: number; amount: string; paid_total: string;
+  }>(ctx.trx, sql`
+    select r.id, r.counterparty_name, c.name as contact_name, r.concept,
+           r.due_date::text as due_date, r.remind_days_before, r.amount::text as amount,
+           coalesce((select sum(p.amount) from receivable_payment p where p.owner_id = r.owner_id and p.receivable_id = r.id and p.status = 'active'), 0.00)::text as paid_total
+    from receivable r
+    left join contact c on c.owner_id = r.owner_id and c.id = r.contact_id
+    where r.owner_id = ${ctx.ownerId} and r.status = 'open'
+      and r.due_date is not null and r.remind_days_before is not null
+      and r.due_date <= ${recUntil}::date
+    order by r.due_date, r.created_at desc limit 50`);
+  for (const r of recRows) {
+    const pending = parseMoney(r.amount) - parseMoney(r.paid_total);
+    if (pending <= 0n) continue;
+    const overdue = r.due_date < today;
+    const fireAt: string[] = [];
+    if (overdue) {
+      if (prefs.repeatOverdue) pushAt(fireAt, prefs.time >= localNow.time ? localNow.date : formatISO(addDays(ctx.today, 1)), prefs.time);
+    } else {
+      pushAt(fireAt, formatISO(parseISO(r.due_date) - r.remind_days_before), prefs.time);
+    }
+    if (fireAt.length === 0 && !overdue) continue;
+    const who = r.contact_name ?? r.counterparty_name;
+    items.push({
+      id: `receivable:${r.id}:${r.due_date}:${r.remind_days_before}`,
+      kind: 'receivable',
+      dueDate: r.due_date,
+      overdue,
+      title: GENERIC.receivable!,
+      detail: prefs.discreet ? null : `Cobrar ${m(pending)} a ${who} (${r.concept})`,
+      route: `/receivable/${r.id}`,
+      count: 1,
+      fireAt: fireAt.sort(),
+    });
+  }
 
   items.sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || a.id.localeCompare(b.id));
   return { enabled: true, discreet: prefs.discreet, time: prefs.time, items };

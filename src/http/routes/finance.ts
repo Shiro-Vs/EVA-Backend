@@ -376,6 +376,11 @@ export function financeRoutes(app: FastifyInstance, deps: HttpDeps) {
     const { id } = parse(idParam, req.params);
     return withCtx(deps, req, (ctx) => receivables.getReceivable(ctx, id));
   });
+  app.patch('/receivables/:id', async (req) => {
+    const { id } = parse(idParam, req.params);
+    const body = parse(s.receivablePatch, req.body);
+    return withCtx(deps, req, (ctx) => receivables.updateReceivable(ctx, id, body));
+  });
   app.post('/receivables/:id/collect', async (req, reply) => {
     const { id } = parse(idParam, req.params);
     const body = parse(s.receivableCollect, req.body);

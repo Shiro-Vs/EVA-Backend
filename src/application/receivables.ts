@@ -22,6 +22,7 @@ interface RecRow {
   category_name: string | null;
   earned_on: string;
   due_date: string | null;
+  remind_days_before: number | null;
   note: string | null;
   status: 'open' | 'paid' | 'cancelled';
   cancel_reason: string | null;
@@ -45,7 +46,7 @@ interface PayRow {
 const baseSel = sql`
   select r.id, r.contact_id, r.counterparty_name, c.name as contact_name, c.phone as contact_phone,
          r.concept, r.amount, r.category_id, cat.name as category_name,
-         r.earned_on::text as earned_on, r.due_date::text as due_date, r.note,
+         r.earned_on::text as earned_on, r.due_date::text as due_date, r.remind_days_before, r.note,
          r.status, r.cancel_reason, r.version, r.created_at,
          coalesce((select sum(p.amount) from receivable_payment p where p.owner_id = r.owner_id and p.receivable_id = r.id and p.status = 'active'), 0.00)::text as paid_total
   from receivable r
@@ -69,6 +70,7 @@ function view(r: RecRow, todayIso: string) {
     category: r.category_id && r.category_name ? { id: r.category_id, name: r.category_name } : null,
     earnedOn: r.earned_on,
     dueDate: r.due_date,
+    remindDaysBefore: r.remind_days_before,
     note: r.note,
     status: r.status,
     overdue,
@@ -127,6 +129,7 @@ export interface CreateReceivableInput {
   categoryId?: string | null;
   earnedOn?: string;
   dueDate?: string | null;
+  remindDaysBefore?: number | null;
   note?: string | null;
 }
 
@@ -151,12 +154,13 @@ export async function createReceivable(ctx: Ctx, i: CreateReceivableInput) {
   const earnedDate = resolveDate(ctx, i.earnedOn);
   const earnedOn = formatISO(earnedDate);
   if (i.dueDate && parseISO(i.dueDate) < earnedDate) {
-    throw unprocessable('VALIDATION_ERROR', 'La fecha de cobro no puede ser anterior a la fecha del trabajo');
+    throw unprocessable('VALIDATION_ERROR', 'La fecha de cobro no puede ser anterior a la fecha registrada');
   }
+  const remindDaysBefore = i.dueDate ? (i.remindDaysBefore ?? null) : null;
 
   const row = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
-    insert into receivable (owner_id, contact_id, counterparty_name, concept, amount, category_id, earned_on, due_date, note)
-    values (${ctx.ownerId}, ${i.contactId ?? null}, ${counterparty}, ${concept}, ${m(amount)}, ${i.categoryId ?? null}, ${earnedOn}, ${i.dueDate ?? null}, ${i.note?.trim() || null})
+    insert into receivable (owner_id, contact_id, counterparty_name, concept, amount, category_id, earned_on, due_date, remind_days_before, note)
+    values (${ctx.ownerId}, ${i.contactId ?? null}, ${counterparty}, ${concept}, ${m(amount)}, ${i.categoryId ?? null}, ${earnedOn}, ${i.dueDate ?? null}, ${remindDaysBefore}, ${i.note?.trim() || null})
     returning id`);
 
   await audit(ctx.trx, {
@@ -165,9 +169,44 @@ export async function createReceivable(ctx: Ctx, i: CreateReceivableInput) {
     action: 'receivable.create',
     entityType: 'receivable',
     entityId: row!.id,
-    changes: { counterparty, concept, amount: m(amount), dueDate: i.dueDate ?? null },
+    changes: { counterparty, concept, amount: m(amount), dueDate: i.dueDate ?? null, remindDaysBefore },
   });
   return getReceivable(ctx, row!.id);
+}
+
+export interface UpdateReceivableInput {
+  dueDate?: string | null;
+  remindDaysBefore?: number | null;
+}
+
+/** Actualiza fecha de cobro o recordatorio de una cuenta por cobrar abierta. */
+export async function updateReceivable(ctx: Ctx, id: string, i: UpdateReceivableInput) {
+  const cur = await one<{ id: string; status: string; earned_on: string; due_date: string | null; remind_days_before: number | null }>(ctx.trx, sql`
+    select id, status, earned_on::text as earned_on, due_date::text as due_date, remind_days_before
+    from receivable where owner_id = ${ctx.ownerId} and id = ${id} for update`);
+  if (!cur) throw notFound('Receivable');
+  if (cur.status !== 'open') throw unprocessable('RECEIVABLE_CLOSED', 'Solo puedes editar cuentas por cobrar abiertas');
+
+  const nextDue = i.dueDate !== undefined ? i.dueDate : cur.due_date;
+  if (nextDue && parseISO(nextDue) < parseISO(cur.earned_on)) {
+    throw unprocessable('VALIDATION_ERROR', 'La fecha de cobro no puede ser anterior a la fecha registrada');
+  }
+  const nextRemind = nextDue ? (i.remindDaysBefore !== undefined ? i.remindDaysBefore : cur.remind_days_before) : null;
+
+  await sql`
+    update receivable
+    set due_date = ${nextDue}, remind_days_before = ${nextRemind}, version = version + 1
+    where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
+
+  await audit(ctx.trx, {
+    ownerId: ctx.ownerId,
+    actorId: ctx.actorId,
+    action: 'receivable.update',
+    entityType: 'receivable',
+    entityId: id,
+    changes: { dueDate: nextDue, remindDaysBefore: nextRemind },
+  });
+  return getReceivable(ctx, id);
 }
 
 export interface CollectReceivableInput {

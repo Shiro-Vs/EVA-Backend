@@ -236,6 +236,7 @@ export const ROUTES: Doc[] = [
   D('get', '/receivables', 'Por cobrar', 'Cuentas por cobrar (trabajo, ventas, ingresos pendientes) con pagado, pendiente y vencimiento'),
   D('post', '/receivables', 'Por cobrar', 'Registra una cuenta por cobrar sin tocar tus saldos hasta que realmente te paguen', { body: s.receivableCreate, status: 201 }),
   D('get', '/receivables/{id}', 'Por cobrar', 'Detalle de una cuenta por cobrar con sus cobros recibidos'),
+  D('patch', '/receivables/{id}', 'Por cobrar', 'Actualiza la fecha de cobro o el recordatorio de una cuenta por cobrar abierta', { body: s.receivablePatch }),
   D('post', '/receivables/{id}/collect', 'Por cobrar', 'Registra un cobro total o parcial como ingreso real en tu cuenta', { body: s.receivableCollect, idempotent: true, status: 201 }),
   D('post', '/receivables/{id}/cancel', 'Por cobrar', 'Anula una cuenta por cobrar abierta sin cobros activos', { body: s.reasonBody }),
   D('post', '/receivable-payments/{id}/reverse', 'Por cobrar', 'Revierte un cobro recibido y reabre el saldo pendiente', { body: s.reasonBody, idempotent: true }),
