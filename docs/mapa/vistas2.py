@@ -51,7 +51,7 @@ def vista_capas():
     e.nodo("app", 400, 300, 240, 110, "backend", "APP", "Aplicación", "casos de uso · 1 transacción", data_id="app")
     e.nodo("dom", 740, 160, 240, 110, "focal", "PURO", "Dominio", "dinero · calendario · reparto", data_id="dom")
     e.nodo("infra", 740, 440, 240, 110, "backend", "INFRA", "Infraestructura", "Kysely · Auth · IA · correo", data_id="infra")
-    e.nodo("db", 1100, 200, 240, 100, "store", "BD", "PostgreSQL", "Supabase · 25 migraciones", data_id="db")
+    e.nodo("db", 1100, 200, 240, 100, "store", "BD", "PostgreSQL", "Supabase · 28 migraciones", data_id="db")
     e.nodo("store", 1100, 340, 240, 100, "store", "FILES", "Supabase Storage", "originales y respaldos", data_id="store")
     e.nodo("gem", 1100, 480, 240, 100, "external", "IA", "Gemini", "gemini-2.5-flash", data_id="gem")
     e.nodo("mail", 1100, 620, 240, 100, "external", "MAIL", "Resend", "enviar y recibir", data_id="mail")
@@ -66,16 +66,16 @@ def vista_capas():
     leyenda(e, 800, [("k-focal", "regla de oro"), ("k-backend", "capa de código"), ("k-store", "datos"), ("k-external", "tercero"), ("ar-accent", "cálculo de dinero"), ("ar-link", "llamada externa")])
     det["cliente"] = _det("App móvil", "EVA-Frontend", "Muestra lo que la API devuelve y le da formato (S/ 20.00). Nunca calcula importes, prorrateos ni repartos.")
     det["http"] = _det("Capa HTTP", "src/http", "Traduce: valida la entrada con Zod, llama a un caso de uso y da formato al error. No contiene reglas de negocio.",
-                       [("Rutas", "216 operaciones bajo /v1"), ("Contrato", "openapi.json, regenerado y verificado por una prueba"), ("Fuera de /v1", "/healthz, /readyz, /jobs/daily, /webhooks/resend"), ("Identidad", "Token de Supabase validado con JWKS (ES256)")])
+                       [("Rutas", "239 operaciones bajo /v1"), ("Contrato", "openapi.json, regenerado y verificado por una prueba"), ("Fuera de /v1", "/healthz, /readyz, /jobs/daily, /webhooks/resend"), ("Identidad", "Token de Supabase validado con JWKS (ES256)")])
     det["app"] = _det("Aplicación", "src/application", "Un caso de uso por acción. Abre una transacción para todo lo que toca dinero, valida y llama al dominio. Nunca devuelve filas crudas.",
-                      [("Idempotencia", "una clave repetida devuelve el resultado ya guardado"), ("Vista previa", "token firmado entre «ver» y «confirmar»"), ("Módulos", "cuentas, contactos, servicios, cobros, préstamos, tarjetas, plan, captura, informes, respaldos, sugerencias, análisis")])
+                      [("Idempotencia", "una clave repetida devuelve el resultado ya guardado"), ("Vista previa", "token firmado entre «ver» y «confirmar»"), ("Módulos", "cuentas, contactos, servicios, cobros, préstamos, cuentas por cobrar, tarjetas, categorías, plan, captura, informes, respaldos, sugerencias, análisis")])
     det["dom"] = _det("Dominio puro", "src/domain", "El motor de cálculo: no conoce base de datos, reloj ni red. Se prueba con casos dorados.",
                       [("Dinero", "céntimos enteros dentro; cadena decimal fuera"), ("Calendario", "ciclos, fechas locales de Lima"), ("Reparto", "cuota por plaza, prorrateo, umbral gratis, salida")])
     det["infra"] = _det("Infraestructura", "src/infra", "Todo lo que sale del proceso: base de datos, autenticación, archivos, IA, correo, respaldos y exportaciones.",
                         [("Base", "Kysely sobre PostgreSQL por Session pooler"), ("Captura", "Gemini o extractor heurístico"), ("Correo", "envío por Resend y lectura de correos recibidos")])
     det["db"] = _det("PostgreSQL", "Supabase", "Fuente de verdad. El esquema son las migraciones SQL numeradas e inmutables.", [("Dinero", "numeric(14,2)"), ("Acceso", "solo desde la API; Data API apagada")])
     det["store"] = _det("Supabase Storage", "bucket privado", "Comprobantes originales (90 días) y respaldos cifrados. Solo la API lo toca, con la clave secreta.")
-    det["gem"] = _det("Gemini", "Google AI", "Lee comprobantes y responde análisis. Cuota de 30 usos diarios por usuario. Sin clave, cae al extractor heurístico.")
+    det["gem"] = _det("Gemini", "Google AI", "Lee comprobantes, responde análisis, sugiere categorías y genera consejos. Cuota de 30 usos diarios por usuario.")
     det["mail"] = _det("Resend", "correo", "Salida: sugerencias y Auth (SMTP). Entrada: avisos firmados de correos reenviados a la dirección personal de captura.")
     return e, det
 
@@ -109,7 +109,7 @@ def vista_entornos():
     det["l-seed"] = _det("Datos de demostración", "local", "Cuentas, servicios y contactos de ejemplo para ver las pantallas con contenido.")
     det["p-cron"] = _det("cron-job.org", "producción", "Despierta la API a las 02:55 y dispara /jobs/daily a las 03:00 (hora de Lima) con x-cron-secret.")
     det["p-tel"] = _det("APK instalado", "producción", "Perfil preview. Recibe cambios de código por EAS Update; los cambios nativos exigen un APK nuevo.")
-    det["p-api"] = _det("API en Render", "producción", "Plan gratuito: se duerme tras ≈ 15 min. Despliega sola desde la rama main.", [("Variables", "panel de Render"), ("Migraciones", "antes de subir el código que las usa")])
+    det["p-api"] = _det("API en Render", "producción", "Plan gratuito: se duerme tras ≈ 15 min. Despliega sola desde la rama main.", [("Variables", "panel de Render"), ("Migraciones", "auto-aplicadas al arrancar (src/main.ts)")])
     det["p-sb"] = _det("Supabase", "producción", "Base, cuentas y archivos reales. Sin entorno de pruebas aparte: lo nuevo se prueba en local primero.")
     return e, det
 
@@ -123,7 +123,7 @@ DOMINIOS = {
         ("audit_event", "quién hizo qué y por qué"), ("usage_record", "uso diario de la IA"), ("deleted_user", "marca de cuenta eliminada")]),
     "cuentas": ("Cuentas y movimientos", "el libro mayor personal", "store", [
         ("account", "efectivo, banco, billetera, tarjeta"), ("account_entry", "asiento por cuenta"), ("financial_operation", "gasto, ingreso, transferencia"),
-        ("operation_item", "partidas y categorías"), ("category", "categorías del usuario"), ("payment_channel", "Yape, Plin, transferencia"),
+        ("operation_item", "partidas y categorías"), ("category", "categorías (orden y tipo)"), ("payment_channel", "Yape, Plin, transferencia"),
         ("credit_account_details", "datos de la tarjeta de crédito"), ("reconciliation", "conciliación con el estado")]),
     "servicios": ("Servicios compartidos", "suscripciones y plazas", "focal", [
         ("subscription", "servicio y proveedor"), ("subscription_terms", "precio y cuota vigentes"), ("billing_cycle", "ciclo de cobro"),
@@ -136,7 +136,7 @@ DOMINIOS = {
     "prestamos": ("Préstamos y tarjetas", "deudas entre personas y con bancos", "backend", [
         ("loan · loan_component", "préstamo entre personas"), ("loan_charge (+allocation)", "cargos y su aplicación"), ("loan_payment", "pago de un préstamo"),
         ("loan_capitalization", "intereses capitalizados"), ("debt_conversion (+item)", "deuda convertida en préstamo"), ("bank_loan (+4 tablas)", "préstamo bancario y cuotas"),
-        ("card_statement (+payment)", "estado de tarjeta y su pago"), ("card_installment (+plan)", "compras en cuotas")]),
+        ("receivable (+payment)", "cuentas por cobrar y cobros"), ("card_statement (+payment)", "estado de tarjeta y su pago"), ("card_installment (+plan)", "compras en cuotas")]),
     "plan": ("Planificación", "presupuestos, metas y recurrentes", "backend", [
         ("budget", "presupuesto mensual"), ("budget_limit", "límite por categoría"), ("budget_threshold", "avisos de umbral"),
         ("goal", "meta de ahorro"), ("goal_contribution", "aportes a la meta"), ("recurring_template", "movimiento recurrente"),
@@ -211,6 +211,7 @@ CICLOS = [
     ("cargo", "Cargo de integrante", "member_charge", ["emitido"], [("anulado", "k-store")], "Pagado, parcial o vencido se calcula por las aplicaciones; no es un estado guardado."),
     ("devol", "Devolución", "refund", ["planificada"], [("pagada", "k-store"), ("cancelada", "k-store")], "Al pagarse libera el crédito o cobertura con su salida real."),
     ("prest", "Préstamo entre personas", "loan", ["abierto"], [("cerrado", "k-store"), ("cancelado", "k-store")], "Se cierra al saldarse; cancelar no borra el historial."),
+    ("rec", "Cuenta por cobrar", "receivable", ["abierta"], [("cobrada", "k-store"), ("cancelada", "k-optional")], "No mueve dinero al crearse; cobrar registra un ingreso real."),
     ("cuota", "Cuota de préstamo bancario", "bank_loan_installment", ["programada"], [("pagada", "k-store"), ("reemplazada", "k-optional")], "Un cambio de condiciones reemplaza las cuotas futuras."),
     ("doc", "Documento de captura", "source_document", ["recibido", "propuesto"], [("falló", "k-optional"), ("descartado", "k-optional"), ("sin movimiento", "k-optional"), ("préstamo", "k-store")], "Del correo o la foto salen propuestas que el usuario confirma; la IA nunca registra sola."),
     ("prop", "Propuesta de movimiento", "movement_proposal", ["pendiente"], [("aceptada", "k-store"), ("vinculada", "k-store"), ("descartada", "k-optional")], "Aceptar crea la operación; vincular la asocia a una existente."),
@@ -281,24 +282,23 @@ NAV = {
     "sesion": ("Sin sesión", "pantallas públicas", "input", [
         ("/", "entrar (correo o Google)"), ("/register", "crear cuenta"), ("/forgot-password", "pedir código"), ("/reset-password", "código y nueva clave"), ("/auth-callback", "regreso de Google")]),
     "inicio": ("Inicio", "pestaña 1 · /", "focal", [
-        ("saldo y consejo", "resumen y consejo del día"), ("/capture", "bandeja, lote, reglas"), ("/analysis", "análisis con IA y chats"), ("/panel", "panel configurable")]),
+        ("saldo y consejo", "Hoy/Mes, gráfico y consejo IA"), ("/capture", "bandeja, lote, reglas"), ("/analysis", "análisis con IA y chats"), ("/panel", "panel configurable")]),
     "dinero": ("Dinero", "pestaña 2 · /money", "focal", [
-        ("/account/[id]", "detalle, tarjeta, conciliar"), ("/operation/new", "gasto, ingreso, transferencia"), ("/operation/[id]", "ver y corregir"), ("/card-statement/[id]", "estado de tarjeta"),
-        ("/loans", "préstamos entre personas"), ("/bank-loans", "préstamos bancarios")]),
+        ("/account/[id]", "detalle, tarjeta, conciliar"), ("/operation/new", "gasto, ingreso, transferencia"), ("/operation/[id]", "ver, corregir y revertir"), ("/card-statement/[id]", "estado y alertas de tarjeta")]),
     "servicios": ("Servicios", "pestaña 3 · /planning", "focal", [
         ("/service/new · /join", "crear o unirse"), ("/service/[id]", "calendario, precio, gestión"), ("/service/pay", "pago al proveedor"), ("/seat/[id]", "cuota, cortesía, salida"),
         ("/receipt/new", "registrar un cobro"), ("/refunds", "devoluciones")]),
-    "nuevo": ("Nuevo (+)", "pestaña 4 · hoja de acciones", "optional", [
-        ("Registrar cobro", "→ /receipt/new"), ("Gasto, ingreso, transferencia", "→ /operation/new"), ("Subir comprobante", "→ /capture/new"), ("Servicio · cuenta · contacto", "alta rápida"),
-        ("Meta · préstamo", "alta rápida")]),
-    "personas": ("Personas", "pestaña 5 · /people", "focal", [
-        ("/contacts", "lista, deuda y vencidos"), ("/contact/[id]", "ficha y estado de cuenta"), ("/contact/[id]/receipts", "cobros de la persona"), ("/contact/[id]/convert", "convertir deuda en préstamo"),
+    "nuevo": ("Nuevo (+)", "botón central / lateral", "optional", [
+        ("Gasto, ingreso, transferencia", "flujo rápido unificado"), ("Registrar cobro", "→ /receipt/new"), ("Subir comprobante", "→ /capture/new"), ("Servicio · cuenta · contacto", "alta rápida"),
+        ("Préstamo · por cobrar · meta", "alta rápida")]),
+    "personas": ("Préstamos / Personas", "pestaña 5 · /people", "focal", [
+        ("/loans · /bank-loans", "personales y bancarios"), ("/receivables", "cuentas por cobrar"), ("/contacts", "lista, deuda y WhatsApp"), ("/contact/[id]", "ficha, cobros y conversión"),
         ("/export/contact", "exportar su estado")]),
     "plan": ("Plan", "pestaña 6 · /plan", "backend", [
-        ("/budgets", "presupuestos"), ("/goals", "metas"), ("/recurring", "movimientos recurrentes"), ("/categories", "categorías"), ("/rules · /classify", "reglas y clasificación")]),
+        ("/budgets", "presupuestos (sub-pestaña)"), ("/goals", "metas (sub-pestaña)"), ("/recurring", "recurrentes (sub-pestaña)")]),
     "mas": ("Más", "pestaña 7 · /more", "backend", [
-        ("/settings/general", "tema y preferencias"), ("/settings/account", "cuenta y privacidad"), ("/settings/billing", "ajustes de cobro"), ("/settings/lock", "PIN y huella"),
-        ("/settings/notifications", "avisos"), ("/settings/backups", "respaldos"), ("/reports · /export", "informes y exportación")]),
+        ("/categories · /classify", "categorías (28 col.) e IA"), ("/reports · /export", "mensual, diario 7d, exportar"), ("/settings/general · modules", "7 paletas y módulos"), ("/settings/profile · account", "perfil, foto y privacidad"),
+        ("/settings/lock · notifications", "PIN/huella y avisos"), ("/settings/backups · about", "respaldos y Acerca de")]),
 }
 
 

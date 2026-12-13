@@ -57,7 +57,7 @@ NODOS = {
         resumen="Aloja el sitio público de EVA: presentación, privacidad, términos y la página «correo confirmado». Se actualiza solo al hacer push a main.",
         donde=["vercel.com → equipo ShiroVs (Hobby) → proyecto eva-web", "Repositorio privado Shiro-Vs/EVA-Web, rama main"],
         datos=[("Dirección principal", "https://www.eva-app.lat"), ("Sin www", "eva-app.lat → 308 → www.eva-app.lat"), ("Dirección de Vercel", "eva-web-mu.vercel.app"),
-               ("Compilación", "ninguna (HTML y CSS planos, preset «Other»)"), ("Plan", "Hobby: solo uso no comercial")],
+               ("Compilación", "Next.js 16 · React 19 · Tailwind 4 (exportación estática a out/, preset Next.js)"), ("Plan", "Hobby: solo uso no comercial")],
         vars=[], guardado=["Domains del proyecto en Vercel; registros A y CNAME en Spaceship"],
         notas=["Google exige estas páginas (marca verificada): página principal, privacidad y términos."],
     ),
@@ -76,8 +76,8 @@ NODOS = {
         resumen="El cerebro: valida la sesión, calcula todo el dinero, guarda en Postgres, sube archivos a Storage, habla con la IA y envía correos. Ninguna otra pieza hace cuentas.",
         donde=["render.com → Blueprint «EVA» → servicio eva-api", "Repositorio privado Shiro-Vs/EVA-Backend, rama main (despliegue automático)"],
         datos=[("Direcciones", "api.eva-app.lat (dominio propio, HTTPS) · eva-api-6bef.onrender.com"), ("Compilación", "npm ci --include=dev"),
-               ("Arranque", "npm run start:prod (tsx src/main.ts)"), ("Salud", "GET /healthz y /readyz"),
-               ("Rutas", "216 operaciones en /v1 (JWT) · /jobs/daily (secreto) · /webhooks/resend (firma Svix) · /webhooks/email (genérica, apagada)"),
+               ("Arranque", "npm run start:prod (auto-migra BD en src/main.ts y levanta Fastify)"), ("Salud", "GET /healthz (con commit y rama de Render) y /readyz"),
+               ("Rutas", "239 operaciones en /v1 (JWT) · /jobs/daily (secreto) · /webhooks/resend (firma Svix) · /webhooks/email (genérica, apagada)"),
                ("Plan", "gratuito: se duerme tras ~15 min y su disco se borra en cada reinicio")],
         vars=[("NODE_VERSION", "22", PUBLICO, ""), ("LOG_LEVEL", "info", PUBLICO, ""), ("TZ_DEFAULT", "America/Lima", PUBLICO, "Zona horaria de las fechas"),
               ("AUTH_MODE", "jwks", PUBLICO, "Verifica tokens de Supabase"), ("AUTH_JWKS_URL", f"{SUPA}/auth/v1/.well-known/jwks.json", PUBLICO, "Claves públicas de firma (ES256)"),
@@ -114,10 +114,10 @@ NODOS = {
                "Límite de Supabase: 1 correo de recuperación por minuto por cuenta; la app agrega una espera de 30 s."],
     ),
     "db": dict(
-        titulo="Supabase Postgres", etiqueta="BD", sub="25 migraciones", tipo="store",
-        resumen="La base de datos de EVA: cuentas, movimientos, servicios compartidos, contactos, cobros, préstamos, presupuestos, metas, propuestas de captura, respaldos y más.",
+        titulo="Supabase Postgres", etiqueta="BD", sub="28 migraciones", tipo="store",
+        resumen="La base de datos de EVA: cuentas, movimientos, servicios compartidos, contactos, cobros, préstamos, cuentas por cobrar, presupuestos, metas, propuestas de captura, respaldos y más.",
         donde=["Mismo proyecto de Supabase (Database)", "Conexión: Session pooler (IPv4), porque Render no usa IPv6"],
-        datos=[("Migraciones", "0001 → 0405 en EVA-Backend/migrations (una aplicada es inmutable)"), ("Acceso", "solo la API, con la cadena DATABASE_URL"),
+        datos=[("Migraciones", "0001 → 0408 en EVA-Backend/migrations (inmutables; auto-aplicadas al arrancar)"), ("Acceso", "solo la API, con la cadena DATABASE_URL"),
                ("Data API", "apagada: la anon key no puede leer tablas"), ("RLS automático", "activado (defensa extra)"),
                ("Copias", "el plan gratuito no incluye copias automáticas: EVA hace sus propios respaldos cifrados")],
         vars=[("DATABASE_URL", "cadena del Session pooler", SECRETO, "Va en Render y en tu EVA-Backend/.env.supabase local")],
@@ -149,7 +149,7 @@ NODOS = {
         titulo="Google Gemini", etiqueta="IA", sub="gemini-2.5-flash", tipo="external",
         resumen="El modelo de IA. Lee comprobantes y propone movimientos, responde preguntas sobre tus gastos y escribe el consejo del día. Solo recibe datos ya calculados por el servidor.",
         donde=["Google AI Studio (claves de API)", "Llamado únicamente desde la API"],
-        datos=[("Usos", "extracción de comprobantes · análisis y chats · consejo del día"), ("Tope", "30 usos por día y persona (CAPTURE_DAILY_LIMIT)"),
+        datos=[("Usos", "extracción de comprobantes · análisis y chats · consejo del día · sugerencia de categorías"), ("Tope", "30 usos por día y persona (CAPTURE_DAILY_LIMIT)"),
                ("Seguridad", "los textos del usuario viajan como datos, nunca como instrucciones; no tiene herramientas ni modifica nada")],
         vars=[("GEMINI_API_KEY", "clave de AI Studio", SECRETO, "Render (producción) y EVA-Backend/.env (desarrollo)"), ("EXTRACTOR", "gemini", PUBLICO, ""), ("GEMINI_MODEL", "gemini-2.5-flash", PUBLICO, "")],
         guardado=["Render (Environment)"], notas=["Conviene usar una clave distinta para producción y para tu PC."],
@@ -328,7 +328,7 @@ INVENTARIO = [
     dict(id="github", titulo="GitHub", sub="usuario Shiro-Vs", color="externo", items=[
         ("EVA-Backend", "privado · rama main → Render", PUBLICO),
         ("EVA-Web", "privado · rama main → Vercel", PUBLICO),
-        ("EVA-Frontend", "público · feat/entrega-1-movil local (sin subir lo reciente)", PUBLICO),
+        ("EVA-Frontend", "público · rama main", PUBLICO),
         ("Apps instaladas", "Render y Vercel leen los repositorios", PUBLICO)]),
     dict(id="render", titulo="Render", sub="workspace My Workspace", color="focal", items=[
         ("Blueprint", "«EVA» (render.yaml) → servicio eva-api", PUBLICO),
@@ -350,7 +350,7 @@ INVENTARIO = [
         ("Auth", "correo + Google · SMTP de Resend · plantillas en español", PUBLICO),
         ("URL Configuration", "Site URL y 2 Redirect URLs", PUBLICO),
         ("Storage", "bucket eva-files (privado)", PUBLICO),
-        ("Database", "25 migraciones · Data API apagada · RLS automático", PUBLICO)]),
+        ("Database", "28 migraciones · Data API apagada · RLS automático", PUBLICO)]),
     dict(id="google", titulo="Google Cloud / AI Studio", sub="proyecto EVAs", color="externo", items=[
         ("Cliente OAuth web", "«EVA Supabase» → callback de Supabase y ID token de la hoja nativa", PUBLICO),
         ("Cliente OAuth Android", "«EVA Android»: paquete lat.evaapp.eva + SHA-1 de la clave de firma de EAS", PUBLICO),
@@ -383,7 +383,7 @@ INVENTARIO = [
         ("Postgres local", "puerto 54329 · npm run db:start", LOCAL),
         ("EVA-Backend/.env.supabase", "DATABASE_URL, CRON_SECRET, Secret key… (ignorado por git)", SECRETO),
         ("Comandos útiles", "db:migrate · storage:check · job:daily · publicar", LOCAL),
-        ("Documentación", "D:\\Proyectos\\EVA\\docs (especificación, este mapa)", LOCAL)]),
+        ("Documentación", "EVA-Backend/docs (especificación, operación, este mapa)", LOCAL)]),
 ]
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -396,16 +396,16 @@ PUBLICACION = [
         ("git push origin main", "GitHub", "git"),
         ("Render despliega solo", "npm ci → start:prod · 3–5 min", "nube"),
         ("API nueva en api.eva-app.lat", "los teléfonos la usan ya", "tel")]),
-    dict(id="bd", titulo="Cambio en la base de datos", sub="migraciones", llegada="Antes de desplegar el código que la usa", pasos=[
+    dict(id="bd", titulo="Cambio en la base de datos", sub="migraciones", llegada="Al arrancar el despliegue de la API", pasos=[
         ("Nuevo archivo en migrations/", "NNNN_nombre.sql · inmutable", "tu"),
-        ("npm run db:migrate", "con .env.supabase", "tu"),
-        ("Supabase Postgres", "se registra el hash de la migración", "nube"),
-        ("Luego push de la API", "que ya espera esas tablas", "git")]),
+        ("Pruebas en local", "db:migrate + vitest", "tu"),
+        ("git push origin main", "GitHub → Render", "git"),
+        ("Auto-migración al arrancar", "src/main.ts aplica en Supabase", "nube")]),
     dict(id="web", titulo="Cambio en la web", sub="eva-app.lat (EVA-Web)", llegada="En segundos", pasos=[
-        ("Editas EVA-Web", "HTML y CSS planos", "tu"),
+        ("Editas EVA-Web", "Next.js 16 · Tailwind 4", "tu"),
         ("git push origin main", "GitHub", "git"),
-        ("Vercel despliega solo", "sin compilación", "nube"),
-        ("www.eva-app.lat al día", "privacidad, términos…", "tel")]),
+        ("Vercel compila y publica", "exportación estática out/", "nube"),
+        ("www.eva-app.lat al día", "portada, privacidad, términos…", "tel")]),
     dict(id="ota", titulo="Cambio en la app: código o pantallas", sub="EVA-Frontend", llegada="La próxima vez que se abra la app", pasos=[
         ("Editas EVA-Frontend", "tsc y jest en verde", "tu"),
         ('npm run publicar -- "…"', "usa direcciones de producción", "tu"),
