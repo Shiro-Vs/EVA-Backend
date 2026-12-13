@@ -1,6 +1,6 @@
 # EVA — Especificación de construcción
 
-Versión 1.1 del conjunto · 17 de noviembre de 2026 · Estado: **Entregas 0 a 6 construidas y en producción; pendiente la Entrega 7**.
+Versión 1.2 del conjunto · 12 de diciembre de 2026 · Estado: **Entregas 0 a 6 construidas y en producción (con ampliaciones de nov–dic 2026); pendiente la Entrega 7**.
 
 Este conjunto es la **fuente de verdad del producto**: reglas numeradas, algoritmos, esquema SQL, contrato de API, decisiones y casos de prueba. Nació de la definición original (ahora en [`../_historico/`](../_historico/)) cruzada con el código, y se mantiene al día con lo construido. Cómo se desarrolla, se publica y se opera está en [`../operacion/`](../operacion/01-guia-de-desarrollo.md); lo que falta, en [`../PENDIENTES.md`](../PENDIENTES.md).
 
@@ -17,7 +17,7 @@ Este conjunto es la **fuente de verdad del producto**: reglas numeradas, algorit
 | 6 Pulido y lanzamiento por APK | Hecha: en producción desde nov 2026 |
 | 7 Dólares, tipo de cambio y acceso de amigos | **Pendiente** (P-09, P-10) |
 
-Medidas actuales: 216 operaciones `/v1`, 25 migraciones, 508 pruebas de backend y 220 de frontend.
+Medidas actuales: 239 operaciones `/v1`, 28 migraciones SQL, 523 pruebas de backend (49 archivos) y 471 de frontend (20 suites).
 
 ## Cómo se relaciona con el resto de la documentación
 

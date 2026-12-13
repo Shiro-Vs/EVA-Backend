@@ -56,7 +56,18 @@ Estas fórmulas cierran lo que la definición dejó abierto. Todas se muestran e
 | RN-T04 | **Consumos** y **compras en cuotas** (plan de cuotas con desglose) se registran con la tarjeta; pagar la tarjeta reduce deuda sin repetir el gasto (RN-MV04). | C |
 | RN-T05 | **No** se almacenan CVV, claves ni datos bancarios sensibles. | C |
 | RN-T06 | El **asesor de tarjeta** (qué tarjeta conviene usar hoy según corte/pago) es una ampliación **[P]** de bajo costo: lógica matemática sobre fechas de corte y pago confirmadas. | P |
+| RN-T07 | **Alertas de pago de tarjeta**: las fechas límite de pago se muestran en el dashboard y alimentan el feed de recordatorios (`preferences.notifications.kinds.card`, por defecto `[3, 1, 0]` días antes). | C (nov 2026) |
 
-## 5. Efecto en los reportes
+## 5. Cuentas por cobrar independientes (`receivable`)
+
+Módulo añadido en diciembre de 2026 (sub-pestaña *Por cobrar* dentro del hub de Préstamos) para registrar dinero que te deben por conceptos que **no** son préstamos ni suscripciones (por ejemplo, un trabajo realizado hoy que te pagan la próxima semana).
+
+| ID | Regla | Estado |
+| --- | --- | --- |
+| RN-RC01 | Crear una cuenta por cobrar (`receivable`) **no mueve dinero** ni crea ingresos ficticios. Al cobrarla (parcial o totalmente), se registra un **ingreso real** (`financial_operation`) vinculado 1:1 a `receivable_payment` en la cuenta elegida. | C (dic 2026) |
+| RN-RC02 | Estados: `open`, `paid` (al saldar el importe total) y `cancelled` (con motivo opcional). Un cobro registrado puede revertirse de forma auditable (`POST /receivable-payments/{id}/reverse`), devolviendo el pendiente a la cuenta por cobrar. | C (dic 2026) |
+| RN-RC03 | Recordatorio opcional configurable (`remind_days_before`, de `0` a `30` días antes de `due_date`) integrado en el feed de recordatorios. | C (dic 2026) |
+
+## 6. Efecto en los reportes
 
 Ver [08](08-reportes-y-exportaciones.md). Resumen: en **flujo de dinero** aparecen el capital recibido/devuelto y los pagos de tarjeta; en **resultado por conceptos** solo el consumo y el **costo financiero** (intereses, seguros, comisiones). Deuda original convertida y préstamo resultante **nunca** se suman como dos pendientes.

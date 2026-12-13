@@ -115,5 +115,6 @@ Ver [06 §3](06-prestamos-y-tarjetas.md): confirmación por documento/usuario, t
 
 - El usuario **selecciona** cuentas, servicios, categorías y períodos incluidos; no se analiza fuera del alcance elegido. **[C]**
 - El resultado informa **período, filtros, datos faltantes y fecha de análisis**; no se presenta como dato bancario confirmado ni como tasa real. **[C/P]**
-- Persistencia opcional (`analysis_request`/`analysis_result`) con filtros, modelo y fecha. El historial del chat es **opt-in** y se puede borrar. **[P]**
+- Persistencia opcional (`analysis_request`/`analysis_result`) con filtros, modelo y fecha. El historial del chat es **opt-in**, puede activarse incluso a mitad de una conversación (`POST /analysis/chats/{id}/save`), renombrarse (`POST /analysis/chats/{id}/rename`) y borrarse definitivamente. **[C]**
+- El modelo de análisis (`gemini-2.5-flash` por defecto, o `GEMINI_ANALYSIS_MODEL` si se configura) corre con el presupuesto de razonamiento desactivado para respuestas directas y filtrando bloques de pensamiento. Gemini también actúa como capa de respaldo (JSON estricto) en la sugerencia inteligente de categorías (`POST /categories/suggest`, [05 RN-CL11](05-finanzas-personales.md)). **[C]**
 - Gemini **no** confirma movimientos, modifica deudas ni realiza pagos. **[C]**

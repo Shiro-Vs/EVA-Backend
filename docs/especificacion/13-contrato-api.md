@@ -405,15 +405,19 @@ El ciclo conserva su inicio el 7 aunque se pagó el 10 (RN-C06, A14). Con una cu
 
 ## 6. Anexo: rutas fuera de `/v1` y añadidas después de la Entrega 1
 
-El contrato completo y vigente es `EVA-Backend/openapi.json` (216 operaciones bajo `/v1`). Aquí solo se documentan las piezas que no son recursos de negocio.
+El contrato completo y vigente es `EVA-Backend/openapi.json` (239 operaciones bajo `/v1`). Aquí se resumen las rutas fuera de `/v1` y los grupos recientes incorporados tras la Entrega 6.
 
 | Ruta | Autenticación | Para qué |
 | --- | --- | --- |
-| `GET /healthz` · `GET /readyz` | Ninguna | Salud del proceso y de la conexión a la base |
+| `GET /healthz` · `GET /readyz` | Ninguna | Salud del proceso (con commit y rama de Render si están presentes) y de la conexión a la base |
 | `POST /jobs/daily` | Cabecera `x-cron-secret` | Respaldos automáticos, purga de originales > 90 días, exportaciones vencidas y cuentas marcadas para eliminar. Responde un resumen |
 | `POST /webhooks/resend` | Firma Svix (`svix-id`, `svix-timestamp`, `svix-signature`) | Aviso `email.received`: la API lee el correo en Resend, resuelve al dueño por la dirección y crea un documento propuesto. Responde `{accepted, duplicate}`; una dirección desconocida responde `{accepted:false}` sin detalle. Si falta el secreto, la ruta no existe (404). Un fallo de Resend responde 500 para que reintente |
 | `POST /v1/suggestions` | Token | Envía una sugerencia por correo al desarrollador (D-71). 5 por hora por persona; 503 si el correo no está configurado |
 | `GET /v1/tips/today` | Token | Consejo del día con IA (D-70) |
 | `GET /v1/capture/inbox-address` · `POST …/rotate` | Token | Dirección personal de recepción y su rotación |
+| `GET/POST /v1/receivables`, `GET/PATCH /v1/receivables/{id}`, `POST …/collect`, `POST …/cancel`, `POST /v1/receivable-payments/{id}/reverse` | Token | Cuentas por cobrar independientes con cobro real como ingreso, reversión de cobros y recordatorios configurables (D-82) |
+| `POST /v1/categories/suggest` · `POST /v1/categories/reorder` | Token | Sugerencia híbrida de categorías (nombre + historial + fallback Gemini) y reordenamiento manual (`sort_order`, D-83) |
+| `POST /v1/analysis/chats/{id}/save` · `POST …/rename` | Token | Guardar a mitad de conversación un chat sin historial persistido y renombrar chats guardados |
+| `POST /v1/{accounts,contacts,subscriptions,budgets,goals,categories,classification-rules}/{id}/restore` | Token | Restauración de entidades archivadas y eliminación validada con vista previa de impacto (D-85) |
 
 Detalle de seguridad de cada una: [09 §9](09-seguridad-acceso-respaldos.md).

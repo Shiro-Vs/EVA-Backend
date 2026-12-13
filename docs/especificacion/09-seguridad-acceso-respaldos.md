@@ -95,14 +95,14 @@ La decisión vigente sustituye a la anterior (cola de escrituras): **sin interne
 - El usuario puede **borrar** su cuenta y datos: se define el flujo (qué se elimina, qué se conserva por obligación) antes de abrir el acceso a terceros (E7). Los datos de contactos son de terceros: se tratan como confidenciales y se excluyen de cualquier exportación de otro usuario.
 - Auditoría: `audit_event` registra autor, acción, entidad, momento y motivo **sin** copiar secretos ni correos completos.
 
-## 9. Cómo quedó implementado (nov 2026)
+## 9. Cómo quedó implementado (dic 2026)
 
 | Tema | Implementación |
 | --- | --- |
 | Autenticación | Supabase Auth (correo y Google). La API valida el token con JWKS (ES256); en local, `AUTH_MODE=dev` |
 | Sesión en el teléfono | `expo-secure-store` (sesión y perfil en caché) |
 | Bloqueo local | PIN y huella opcionales |
-| Archivos | Bucket privado `eva-originals` de Supabase Storage, accedido solo con la clave de servidor; originales borrados a los 90 días |
+| Archivos | Bucket privado `eva-files` de Supabase Storage, accedido solo con la clave de servidor; originales borrados a los 90 días |
 | Respaldos | Cifrados con `BACKUP_ENCRYPTION_KEY`; creación automática por la tarea diaria |
 | Tarea diaria | `POST /jobs/daily` con `x-cron-secret`: respaldos, purga de originales, exportaciones vencidas (24 h) y cuentas marcadas para eliminar |
 | Correo entrante | Firma Svix con ventana de 5 minutos; dirección por usuario, rotable; direcciones desconocidas se ignoran sin revelar nada |

@@ -29,6 +29,7 @@ Cuando un documento anterior use otro nombre, vale el de esta tabla. La columna 
 | **Pago al proveedor** | Salida real de dinero para pagar el ciclo del servicio. Independiente de los cobros. | `supplier_payment` |
 | **Devolución** | Dinero a devolver a un contacto, distinta de revertir una aplicación. | `refund` |
 | **Préstamo** | Deuda entre el administrador y una contraparte, con componentes detallados. | `loan`, `loan_component` |
+| **Cuenta por cobrar** | Dinero pendiente de cobrar independiente de préstamos y servicios (no mueve dinero hasta cobrarse). | `receivable`, `receivable_payment` |
 | **Conversión de deuda** | Traslado atómico de pendientes de servicio a un préstamo, sin efectivo. | `debt_conversion` |
 | **Propuesta** | Movimiento detectado y aún no confirmado. No modifica saldos. | `movement_proposal` (E4) |
 | **Evento de auditoría** | Registro de quién hizo qué, cuándo y por qué. | `audit_event` |

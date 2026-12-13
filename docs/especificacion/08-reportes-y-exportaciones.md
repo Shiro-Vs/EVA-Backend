@@ -34,6 +34,10 @@ Contenido: período; saldos iniciales y finales por cuenta; **ingresos por orige
 | RN-RM03 | Una versión guardada almacena: parámetros (período, cuentas, vista), fecha de generación, versión de reglas y los números calculados (`report_snapshot`, instantánea de datos, no solo un enlace). |
 | RN-RM04 | Cada versión muestra metadatos: filtros, nivel de detalle, fecha de generación y número de versión. |
 
+### Resumen diario (dic 2026)
+
+Complementa el resumen mensual en la app móvil con una vista de **Resumen diario** (gráfico de los últimos 7 días), subtotales netos por día en la pestaña *Dinero* y selector *Hoy / Mes* en *Inicio*, calculados sobre las mismas operaciones confirmadas.
+
 ## 3. Estado de cuenta de un contacto [C]
 
 Resumen y **detalle desplegable y filtrable**: servicios y préstamos, conceptos/cupos/períodos, cargos, aplicaciones de cobros, cortesías, devoluciones, saldo a favor y pendiente. Un cobro repartido muestra sus aplicaciones **sin repetir el importe como varios ingresos**. Deuda original y préstamo se marcan como traslado y **no se suman** dos veces. Incluye una acción **"copiar texto para compartir"** por WhatsApp, preparado por el usuario y de envío manual.

@@ -1,6 +1,6 @@
 # 11 — Arquitectura
 
-> **Estado (17-nov-2026):** este documento describe la arquitectura **desplegada**. Las decisiones que la originaron están en [10](10-decisiones.md) (T-01…T-16 y D-73…D-80). Cómo se opera y publica: [`../operacion/`](../operacion/01-guia-de-desarrollo.md). Vista gráfica: [`../mapa-eva.html`](../mapa-eva.html).
+> **Estado (12-dic-2026):** este documento describe la arquitectura **desplegada**. Las decisiones que la originaron están en [10](10-decisiones.md) (T-01…T-16 y D-73…D-86). Cómo se opera y publica: [`../operacion/`](../operacion/01-guia-de-desarrollo.md). Vista gráfica: [`../mapa-eva.html`](../mapa-eva.html).
 
 ## 1. Vista general
 
@@ -51,7 +51,7 @@ flowchart LR
 
 ```
 EVA-Backend/
-├─ migrations/                 # NNNN_descripcion.sql: fuente de verdad del esquema; inmutables (25 aplicadas)
+├─ migrations/                 # NNNN_descripcion.sql: fuente de verdad del esquema; inmutables (28 aplicadas)
 ├─ src/
 │  ├─ domain/                  # PURO: money, localDate, calendar, proration, allocation, exit, costs…
 │  ├─ application/             # casos de uso (una transacción por operación que toca dinero)
@@ -59,15 +59,15 @@ EVA-Backend/
 │  │                           # mail y resend-inbound, backups, exports
 │  ├─ http/                    # rutas /v1, esquemas Zod, errores, contrato OpenAPI
 │  ├─ config/                  # variables de entorno validadas al arrancar
-│  └─ main.ts
-├─ test/                       # api/ (PostgreSQL real) y unit/ — 508 pruebas
-├─ openapi.json                # contrato generado: 216 operaciones /v1
+│  └─ main.ts                  # ejecuta auto-migración SQL y levanta Fastify
+├─ test/                       # api/ (PostgreSQL real) y unit/ — 523 pruebas (49 archivos)
+├─ openapi.json                # contrato generado: 239 operaciones /v1
 └─ render.yaml                 # Blueprint de despliegue
 ```
 
 ### Módulos de aplicación (sin microservicios)
 
-`identity` · `accounts` · `contacts` · `subscriptions` (servicios, calendario, ciclos, plazas) · `billing` (cargos, cobros, aplicaciones, reservas, devoluciones) · `suppliers` · `loans` · `cards` · `planning` (presupuestos, metas, recurrentes) · `capture` · `reports` · `backups` · `suggestions` · `analysis` (IA). Cada módulo expone casos de uso; no acceden a las tablas de otros directamente.
+`identity` · `accounts` · `contacts` · `subscriptions` (servicios, calendario, ciclos, plazas) · `billing` (cargos, cobros, aplicaciones, reservas, devoluciones) · `suppliers` · `loans` · `receivables` (cuentas por cobrar) · `cards` · `categories` / `smartCategory` · `planning` (presupuestos, metas, recurrentes) · `capture` · `reports` · `backups` · `suggestions` · `analysis` (IA) · `tips`. Cada módulo expone casos de uso; no acceden a las tablas de otros directamente.
 
 ### Transacciones
 
@@ -88,7 +88,7 @@ Reglas: reintento con la misma clave devuelve el resultado existente; edición c
 
 ## 3. Frontend
 
-Expo SDK 54, React Native 0.81, React 19.1, Expo Router y NativeWind. Capas en `src/`: `api` (cliente, sesión, login), `components` (kit de interfaz), `context` (sesión, tema, diálogos), `hooks`, `logic`, `screens`, `security`, `updates`.
+Expo SDK 54, React Native 0.81, React 19.1, Expo Router y NativeWind. Capas en `src/`: `api` (cliente, sesión, login), `components` (kit de interfaz), `context` (sesión, tema con 7 paletas, módulos visibles, diálogos), `hooks`, `logic`, `notifications`, `screens`, `security`, `updates`.
 
 | Aspecto | Decisión implementada |
 | --- | --- |
@@ -104,9 +104,9 @@ Expo SDK 54, React Native 0.81, React 19.1, Expo Router y NativeWind. Capas en `
 | Entorno | API | Base | Auth | Uso |
 | --- | --- | --- | --- | --- |
 | **local** | `npm run dev` (puerto 3000) | PostgreSQL propio del proyecto (puerto 54329) | `AUTH_MODE=dev`: emisor de token local | Desarrollo y pruebas |
-| **producción** | Render, `https://api.eva-app.lat` | Supabase (São Paulo), Session pooler | Supabase Auth (JWKS ES256) | Datos reales |
+| **producción** | Render, `https://api.eva-app.lat` | Supabase (East US / North Virginia), Session pooler | Supabase Auth (JWKS ES256) | Datos reales |
 
-No hay entorno *staging* separado: el costo y el tamaño del proyecto no lo justifican. Las migraciones se prueban en local y luego se aplican a producción antes del código que las usa ([`operacion/02`](../operacion/02-despliegue-y-publicacion.md)).
+No hay entorno *staging* separado: el costo y el tamaño del proyecto no lo justifican. Las migraciones se prueban en local y se aplican automáticamente al arrancar la API en producción (`src/main.ts`, [`operacion/02`](../operacion/02-despliegue-y-publicacion.md)).
 
 Variables de la API: se validan al arrancar con Zod y, si falta una obligatoria, **el proceso no inicia**. Inventario por nombre y nivel de secreto en [`operacion/04`](../operacion/04-secretos-y-seguridad.md).
 
@@ -131,8 +131,8 @@ Todo opera en planes gratuitos; el único gasto es el dominio (`eva-app.lat`, an
 | --- | --- |
 | Logs | Estructurados (JSON) con `requestId`; **sin** tokens, cuerpos de correo ni importes ligados a identidad |
 | Errores | Formato uniforme ([13 §3](13-contrato-api.md)); el cliente muestra el mensaje en español según `code` |
-| Salud | `GET /healthz` (proceso) y `GET /readyz` (base) |
-| Migraciones | En orden, con verificación de hash; **nunca se editan** una vez aplicadas |
+| Salud | `GET /healthz` (proceso + commit/rama de Render) y `GET /readyz` (base) |
+| Migraciones | En orden, con verificación de hash y ejecución automática al arrancar (`src/main.ts`); **nunca se editan** una vez aplicadas |
 | Auditoría | Tabla `audit_event` (autor, acción, entidad, motivo) |
 | Uso de IA | Tabla `usage_record` con cuota diaria por usuario |
 | Tarea diaria | `POST /jobs/daily` desde cron-job.org a las 03:00 (Lima) |
@@ -146,7 +146,7 @@ Pendiente: aviso automático cuando la API o la tarea diaria fallen (P-22 en [PE
 | Tipos | `tsc --noEmit` | `tsc --noEmit` |
 | Pruebas | Vitest con **servicio PostgreSQL** | Jest |
 | Contrato | Prueba que falla si `openapi.json` está desactualizado | — |
-| Auditoría | — | `npm audit` contra `.github/audit-exceptions.json` |
+| Auditoría | `npm audit --audit-level=high` | `npm audit` contra `.github/audit-exceptions.json` |
 | Compilación | — | Exportación web de verificación |
 | Despliegue | Render despliega solo desde `main` | Manual: `npm run publicar` (OTA) o `eas build` (APK) |
 

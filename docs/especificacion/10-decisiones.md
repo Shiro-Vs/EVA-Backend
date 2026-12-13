@@ -114,6 +114,17 @@ Este documento lista **todas** las decisiones que no son obvias. Sustituye al ap
 | **D-79** | Tarea diaria | **cron-job.org** llama a `/jobs/daily` (03:00 Lima) tras despertar la API (02:55). | El plan gratuito de Render no tiene cron propio. |
 | **D-80** | Distribución | APK `preview` por enlace directo + EAS Update; Google Play queda para después (P-20). | Permite iterar con amigos sin pasar por la revisión de una tienda. |
 
+### Evolución de producto e infraestructura (nov–dic 2026)
+
+| ID | Tema | Decisión | Por qué |
+| --- | --- | --- | --- |
+| **D-81** | Auto-migración al arranque | `src/main.ts` ejecuta `await migrate(env.DATABASE_URL)` antes de iniciar HTTP en Render y en local. Las migraciones siguen siendo inmutables y compatibles hacia atrás. | Evita desfases entre código desplegado y esquema de producción sin pasos manuales obligatorios. |
+| **D-82** | Cuentas por cobrar (`receivable`) | Módulo independiente de préstamos y servicios (`0406_receivables.sql`, `0407_receivable_reminder.sql`): no mueve dinero al crearse; al cobrarse crea un ingreso real (`receivable_payment` ↔ `financial_operation`) reversible, y admite recordatorio de 0 a 30 días antes del vencimiento. | Cubre pagos pendientes por trabajos o encargos sin forzar intereses ni desembolsos de un préstamo. |
+| **D-83** | Categorías con orden, tipo y sugerencia híbrida | `category` añade `sort_order` y `kind` (`expense`/`income`/`both`, `0408_category_order_kind.sql`) con reordenamiento (`POST /categories/reorder`). `POST /categories/suggest` combina coincidencia determinista (nombre + últimas 150 operaciones confirmadas) con respaldo de Gemini en modo JSON estricto solo si la confianza determinista es `< 0.85`. La auto-asignación (`preferences.categorization.autoCategorize`) es opt-in (apagada por defecto). | Acelera el registro diario sin imponer categorías silenciosamente ni depender siempre de la IA. |
+| **D-84** | Módulos configurables y 7 paletas | `preferences.modules` permite mostrar u ocultar *Servicios*, *Personas*, *Préstamos* y *Plan* (*Inicio* y *Dinero* siempre activos; la barra inferior adapta el botón `+`). La app ofrece 7 paletas claro/oscuro verificadas en OKLCH (`Pizarra` por defecto). | Permite adaptar EVA a usuarios que solo usan finanzas personales o solo suscripciones, con personalización accesible. |
+| **D-85** | Eliminación y restauración guiada | Servicios, cuentas, contactos, metas, presupuestos, categorías y préstamos bancarios admiten restauración desde archivados y/o eliminación validada (con vista previa de impacto y manejo explícito de deuda en suscripciones; Bloques A y B). | Corrige errores de alta o limpieza sin perder integridad contable ni romper operaciones vinculadas. |
+| **D-86** | Sitio público en Next.js 16 estático | `EVA-Web` migró de HTML/CSS planos a Next.js 16 + React 19 + Tailwind CSS 4 con exportación estática (`out/`), Paleta 1 · Pizarra, temas claro/oscuro y capturas reales de la app. | Facilita mantener secciones interactivas, metadatos SEO y coherencia visual con la app manteniendo hosting estático gratuito en Vercel. |
+
 ## 2. Decisiones técnicas (T-xx)
 
 | ID | Tema | Decisión | Alternativa descartada | Por qué | Estado |

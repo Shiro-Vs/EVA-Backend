@@ -16,7 +16,7 @@ SQL de las **Entregas 1 y 2**. Es la **fuente de verdad del esquema** (decisión
 | Inmutables | `account_entry` y `audit_event` no admiten `UPDATE` ni `DELETE`. |
 | No borrar | Archivar con `status`; las FK no usan `ON DELETE CASCADE` hacia datos financieros. |
 
-### Orden de migraciones
+### Orden de migraciones (28 aplicadas)
 
 | Archivo | Contenido |
 | --- | --- |
@@ -26,24 +26,28 @@ SQL de las **Entregas 1 y 2**. Es la **fuente de verdad del esquema** (decisión
 | `0004_billing.sql` | obligaciones, cargos, ajustes, cobros, aplicaciones, reservas, devoluciones, pago al proveedor |
 | `0005_audit_idempotency.sql` | auditoría e idempotencia |
 | `0006_views_and_invariants.sql` | vistas y disparadores de invariantes (E1) |
-| `0207_e3_reconciliation.sql` | **E3.7.** `reconciliation` (saldo registrado, real, diferencia y ajuste). **Escrita a mano** |
-| `0301_e4_capture.sql` | **E4.1.** `inbox_address`, `source_document`, `extraction_run`, `usage_record`, `movement_proposal`, `duplicate_candidate`, `evidence_link`, `sender_rule`. Deduplicación por hash de contenido y por id de mensaje; una dirección activa por usuario |
-| `0302_e4_occurred_time.sql` | **E4.1.** `occurred_time` (hora local opcional) en `financial_operation` y `movement_proposal`. La fecha manda en reglas y reportes; la hora afina duplicados (24 h reales) |
-| `0303_e4_analysis.sql` | **E4.2.** `analysis_request`, `analysis_result`, `chat_session`, `chat_message`. Guardar es opcional; borrar un chat elimina sus mensajes |
-| `0304_e4_bank_loans.sql` | **E4.3.** `bank_loan`, `bank_loan_fact` (datos con origen y vigencia), `bank_loan_installment` (calendario; lo desconocido es NULL), `bank_loan_document` (historial de cambios confirmados), `bank_loan_payment`; estado `loan_document` en `source_document` |
-| `0401_e5_reports.sql` | **E5.1.** `report_snapshot`: instantánea inmutable del resumen mensual (parámetros, versión, versión de reglas, hash y números); trigger que impide editarla o borrarla |
-| `0402_e5_backups.sql` | **E5.3.** `backup`: registro de cada respaldo (tipo, versión de formato y de esquema, hash, cifrado, manifiesto con filas por tabla y saldos por cuenta); el contenido vive en el almacenamiento privado |
-| `0403_e6_exports.sql` | **E6.** `export_job`: registro de cada exportación (periodo, secciones y formato pedidos, estado, filas, archivo y vencimiento) |
-| `0404_e6_account_deletion.sql` | **Privacidad.** `deleted_user`: solo el identificador de una cuenta eliminada (sin datos personales), para que un token vigente no recree un perfil vacío; se borra a los 7 días |
-| `0206_e3_recurring.sql` | **E3.6.** `recurring_template` y `expected_occurrence` (UNIQUE plantilla+fecha: generación idempotente). **Escrita a mano** |
-| `0205_e3_goals.sql` | **E3.5.** `goal` y `goal_contribution` (aportes firmados por cuenta: `reserve`, `release`, `transfer`, `spend`). Reservar no crea operaciones. **Escrita a mano** |
-| `0204_e3_budgets.sql` | **E3.4.** `budget`, `budget_limit` (versiones del límite), `budget_threshold` y `subscription.category_id` (el pago al proveedor hereda la categoría del servicio). **Escrita a mano** |
-| `0203_e3_loans.sql` | **E3.3.** `financial_operation.concept` (`ordinary`/`loan_disbursement`/`loan_payment`/`reconciliation`), `loan` ampliada (sentido `lent`/`borrowed`, interés, forma de devolución, motor `components`/`ledger`) y el libro de cargos: `loan_charge`, `loan_payment`, `loan_allocation`, `loan_capitalization`. **Escrita a mano** |
-| `0202_e3_cards.sql` | **E3.2.** `credit_account_details`, `card_statement`, `card_statement_payment`, `card_installment_plan`, `card_installment`. La tarjeta sigue siendo una cuenta de tipo crédito con un solo saldo. **Escrita a mano** |
-| `0201_e3_classification.sql` | **E3.1.** `classification_rule` (una fila con condiciones opcionales y acción, en vez de tres tablas) y `classification_decision` (rastro de qué regla o persona clasificó). **Escrita a mano** |
-| `0008_effective_due.sql` | Vista `v_charge_due`: vencimiento efectivo de un cargo (un cargo pagado con un ajuste positivo vence cuando vence el ajuste). **Escrita a mano** (E2) |
-| `0007_cycle_emission_flag.sql` | `billing_cycle.emit_charges`: marca los ciclos futuros emitidos a propósito para anticipos (D-08). **Escrita a mano**, no se genera desde este documento |
+| `0007_cycle_emission_flag.sql` | `billing_cycle.emit_charges`: marca los ciclos futuros emitidos a propósito para anticipos (D-08) |
+| `0008_effective_due.sql` | Vista `v_charge_due`: vencimiento efectivo de un cargo (un cargo pagado con un ajuste positivo vence cuando vence el ajuste) (E2) |
 | `0101_e2_courtesy_calendar_loans.sql` | cortesías, cambios de calendario, préstamos, conversiones; reemplaza vistas |
+| `0201_e3_classification.sql` | **E3.1.** `classification_rule` y `classification_decision` (rastro de qué regla o persona clasificó) |
+| `0202_e3_cards.sql` | **E3.2.** `credit_account_details`, `card_statement`, `card_statement_payment`, `card_installment_plan`, `card_installment` |
+| `0203_e3_loans.sql` | **E3.3.** `financial_operation.concept`, `loan` ampliada (`lent`/`borrowed`, motor `components`/`ledger`) y libro de cargos: `loan_charge`, `loan_payment`, `loan_allocation`, `loan_capitalization` |
+| `0204_e3_budgets.sql` | **E3.4.** `budget`, `budget_limit`, `budget_threshold` y `subscription.category_id` |
+| `0205_e3_goals.sql` | **E3.5.** `goal` y `goal_contribution` (`reserve`, `release`, `transfer`, `spend`) |
+| `0206_e3_recurring.sql` | **E3.6.** `recurring_template` y `expected_occurrence` (generación idempotente) |
+| `0207_e3_reconciliation.sql` | **E3.7.** `reconciliation` (saldo registrado, real, diferencia y ajuste) |
+| `0301_e4_capture.sql` | **E4.1.** `inbox_address`, `source_document`, `extraction_run`, `usage_record`, `movement_proposal`, `duplicate_candidate`, `evidence_link`, `sender_rule` |
+| `0302_e4_occurred_time.sql` | **E4.1.** `occurred_time` (hora local opcional) en `financial_operation` y `movement_proposal` |
+| `0303_e4_analysis.sql` | **E4.2.** `analysis_request`, `analysis_result`, `chat_session`, `chat_message` |
+| `0304_e4_bank_loans.sql` | **E4.3.** `bank_loan`, `bank_loan_fact`, `bank_loan_installment`, `bank_loan_document`, `bank_loan_payment`; estado `loan_document` en `source_document` |
+| `0401_e5_reports.sql` | **E5.1.** `report_snapshot`: instantánea inmutable del resumen mensual con trigger de inmutabilidad |
+| `0402_e5_backups.sql` | **E5.3.** `backup`: registro de cada respaldo (formato, esquema, hash, cifrado, manifiesto) |
+| `0403_e6_exports.sql` | **E6.** `export_job`: registro de cada exportación (período, secciones, formato, estado y vencimiento) |
+| `0404_e6_account_deletion.sql` | **Privacidad.** `deleted_user`: identificador de cuenta eliminada durante 7 días |
+| `0405_e7_daily_tip.sql` | **Consejo diario.** `daily_tip`: un consejo diario con IA por usuario y fecha (D-70) |
+| `0406_receivables.sql` | **Cuentas por cobrar.** `receivable` (`open`/`paid`/`cancelled`) y `receivable_payment` (vinculado 1:1 a `financial_operation`, D-82) |
+| `0407_receivable_reminder.sql` | **Recordatorio de cobros.** `receivable.remind_days_before` (0–30 días antes del vencimiento) |
+| `0408_category_order_kind.sql` | **Categorías.** `category.sort_order` y `category.kind` (`expense`/`income`/`both`) con índice `idx_category_order` (D-83) |
 
 ## 2. `0001` — extensiones y funciones auxiliares
 

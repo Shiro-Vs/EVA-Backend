@@ -43,6 +43,8 @@ Reglas consolidadas de cuentas, movimientos, clasificación, presupuestos, metas
 | RN-CL07 | Clasificar **no** acepta el movimiento ni modifica saldos. Las reglas nuevas **no recategorizan** historial salvo petición. | C |
 | RN-CL08 | Clasificar como ingreso/gasto y **aplicar a una deuda** son conceptos distintos: un contacto que paga un préstamo por Yape no es "ingreso ganado". | C |
 | RN-CL09 | Preguntas al abrir la app por categorías pendientes: configurable (frecuencia y cuenta/canal). | C |
+| RN-CL10 | Cada categoría tiene **orden personalizado** (`sort_order`, modificable vía `POST /categories/reorder`), **tipo** (`expense`, `income` o `both`), color (28 opciones curadas) e ícono (64 opciones). | C (dic 2026) |
+| RN-CL11 | **Sugerencia inteligente híbrida** (`POST /categories/suggest`): capa 1 determinista por coincidencia de nombre + historial reciente (hasta 150 operaciones confirmadas); capa 2 de respaldo con Gemini en JSON estricto solo si la capa 1 obtiene confianza `< 0.85`. La auto-asignación (`preferences.categorization.autoCategorize`) está apagada por defecto: sin activarla, solo sugiere. | C (nov 2026) |
 
 ## 4. Presupuestos
 
@@ -94,6 +96,7 @@ Reglas consolidadas de cuentas, movimientos, clasificación, presupuestos, metas
 | RN-PA02 | Tarjetas candidatas: saldo por cuenta, deuda de crédito, ingresos/gastos del período, presupuestos, metas, renovaciones, cobros pendientes, préstamos, propuestas por revisar, próximos pagos. | C |
 | RN-PA03 | Distinguir **pendientes de aceptación** (no afectan saldo) de **aceptados con categoría pendiente** (sí afectan). | C |
 | RN-PA04 | Tarjetas iniciales sugeridas para la E1: cuentas, cobros pendientes, próximos pagos (renovaciones). | P |
+| RN-PA05 | **Módulos configurables** (`preferences.modules`): el usuario puede activar u ocultar *Servicios*, *Personas*, *Préstamos* y *Plan* desde ajustes; *Inicio* y *Dinero* permanecen siempre visibles y la barra inferior adapta la posición del botón `+`. | C (nov 2026) |
 
 ## 9. Gastos compartidos ocasionales
 

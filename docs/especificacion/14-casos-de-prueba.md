@@ -1,6 +1,6 @@
 # 14 — Casos de prueba y estrategia de validación
 
-> **Estado (17-nov-2026):** la suite automática del backend tiene 508 pruebas (46 archivos) contra PostgreSQL real, y la del frontend 220. Los escenarios A01–A28 están cubiertos por las pruebas de API; la lista manual de la §4 se recorre en el teléfono antes de cada versión (ver [`../operacion/02`](../operacion/02-despliegue-y-publicacion.md) §9).
+> **Estado (12-dic-2026):** la suite automática del backend tiene 523 pruebas (49 archivos) contra PostgreSQL real, y la del frontend 471 pruebas (20 suites). Los escenarios A01–A28 están cubiertos por las pruebas de API; la lista manual de la §4 se recorre en el teléfono antes de cada versión.
 
 Una regla sin caso de prueba no está terminada. Aquí están los 28 escenarios de aceptación (A01–A28) con **datos, pasos y resultados numéricos exactos**, más la estrategia para automatizarlos. Los casos del motor puro están en [04 §10](04-motor-de-calculo.md).
 
