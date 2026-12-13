@@ -2,14 +2,14 @@
 
 Cómo llega cada cambio a producción y cómo volver atrás. Cómo se conectan las piezas está en el [mapa del sistema](../mapa-eva.html) (pestaña «Publicar cambios»).
 
-> Estado: vigente al 17 de noviembre de 2026.
+> Estado: vigente al 12 de diciembre de 2026.
 
 ## 1. Resumen
 
 | Qué cambia | Cómo se publica | Cuánto tarda | Lo ve el usuario |
 | --- | --- | --- | --- |
 | API (`EVA-Backend`) | `git push origin main` → Render despliega solo | 3–5 min | Al instante, sin tocar la app |
-| Base de datos | Migración nueva + `npm run db:migrate:prod` | segundos | Al desplegar el código que la usa |
+| Base de datos | Migración nueva en `migrations/` → se aplica automáticamente al arrancar la API (`src/main.ts`) | segundos | Al arrancar el despliegue nuevo |
 | Web (`EVA-Web`) | `git push origin main` → Vercel despliega solo | segundos | Al instante |
 | App: código y pantallas | `npm run publicar -- "mensaje"` (EAS Update) | ≈ 2 min | La próxima vez que abra la app |
 | App: cambio nativo (librería, permisos, SDK, ícono, pantalla de carga) | `eas build` → APK nuevo | 15–20 min | Instalando el APK |
@@ -28,7 +28,7 @@ Cómo llega cada cambio a producción y cómo volver atrás. Cómo se conectan l
 cd EVA-Backend
 npm run typecheck && npx vitest run
 git push origin main                       # Render despliega solo
-curl https://api.eva-app.lat/healthz       # → {"status":"ok"} cuando termina
+curl https://api.eva-app.lat/healthz       # → {"status":"ok", ...} (con commit/branch de Render)
 ```
 
 ### Volver atrás
@@ -38,17 +38,17 @@ En Render → `eva-api` → **Deploys** → elige el despliegue anterior bueno �
 ## 3. Base de datos (Supabase)
 
 - Una migración **solo avanza**: nunca se edita una aplicada ni se deshace. Si una migración fue un error, se corrige con otra nueva.
-- **Orden correcto cuando un cambio necesita una tabla o columna nueva:**
-  1. Escribir la migración `NNNN_descripcion.sql` y probarla en local.
-  2. Aplicarla en producción: `npm run db:migrate:prod` (usa `.env.supabase`; el dueño debe tener ahí `DATABASE_URL`).
-  3. Recién después, subir el código que la usa.
-  Así el código nuevo nunca encuentra una base sin su estructura. Las migraciones deben ser compatibles hacia atrás (agregar, no quitar) para que un *rollback* de código no rompa.
+- **Orden y ejecución automática:** al arrancar, `src/main.ts` ejecuta `await migrate(env.DATABASE_URL)` automáticamente antes de abrir el puerto HTTP, aplicando cualquier archivo pendiente en `migrations/`.
+  1. Escribir la migración `NNNN_descripcion.sql` y probarla en local (`npm run db:migrate` + `npx vitest run`).
+  2. Hacer `git push origin main`: Render despliega y `src/main.ts` aplica la migración automáticamente al iniciar el contenedor.
+  3. Si se desea aplicarla manualmente antes desde local: ejecutar `npm run db:migrate` apuntando `DATABASE_URL` a Supabase (usando `.env.supabase`).
+  Las migraciones deben ser siempre compatibles hacia atrás (agregar, no quitar) para que un *rollback* de código no rompa.
 - **Conexión:** siempre por el **Session pooler** de Supabase (IPv4); la conexión directa es solo IPv6 y Render no la alcanza.
 - La API de datos de Supabase (Data API) está **apagada** y RLS automático activado: nadie lee tablas con la clave pública.
 
 ## 4. Web en Vercel
 
-`Shiro-Vs/EVA-Web` (HTML y CSS planos, sin compilación). Cada `git push origin main` publica. Páginas: `/`, `/privacidad/`, `/terminos/`, `/confirmado/`. Dominio principal `https://www.eva-app.lat`; `eva-app.lat` redirige a `www` (308). Vercel Hobby es solo para uso no comercial.
+`Shiro-Vs/EVA-Web` (Next.js 16 + React 19 + Tailwind CSS 4 con exportación estática a `out/`, preset Next.js en `vercel.json`). Cada `git push origin main` compila y publica automáticamente; las ramas generan vistas previas. Páginas: `/`, `/privacidad/`, `/terminos/`, `/confirmado/`. Dominio principal `https://www.eva-app.lat`; `eva-app.lat` redirige a `www` (308). Vercel Hobby es solo para uso no comercial.
 
 ## 5. App Android (Expo / EAS)
 

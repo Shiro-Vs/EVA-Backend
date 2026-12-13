@@ -2,7 +2,7 @@
 
 EVA es una app para repartir suscripciones compartidas y llevar finanzas personales, pensada primero para Android. Está **en producción** para uso personal y de amigos. Esta carpeta es la única documentación vigente del proyecto.
 
-> Última revisión: 17 de noviembre de 2026.
+> Última revisión: 12 de diciembre de 2026.
 
 ## Dónde empezar
 
@@ -56,4 +56,4 @@ Entrada: [`especificacion/00-README.md`](especificacion/00-README.md). Fuente de
    ```
 
 4. **Nunca** se escriben valores secretos en estos archivos, solo sus nombres.
-5. Esta carpeta vive en `EVA-Backend/docs` y se versiona con el repositorio privado del backend: commitea los cambios de documentación junto con los de código. Copia previa a la reorganización: `_respaldo-docs-2026-11-17.zip` (raíz de `D:\Proyectos\EVA`).
+5. Esta carpeta vive en `EVA-Backend/docs` y se versiona con el repositorio privado del backend: commitea los cambios de documentación junto con los de código.

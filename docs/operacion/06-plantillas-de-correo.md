@@ -1,8 +1,8 @@
 # 06 — Plantillas de correo
 
-Plantillas en español de los correos de Supabase Auth. Salen por Resend con remitente `EVA <noreply@eva-app.lat>` (ver [03 §4](03-integraciones.md)).
+Plantillas en español de los correos de Supabase Auth. Salen por Resend con remitente `EVA <no-reply@eva-app.lat>` (ver [03 §4](03-integraciones.md)).
 
-> Estado: vigente al 17 de noviembre de 2026. Las plantillas se pegan a mano en Supabase; **guardar cada una** para que se apliquen.
+> Estado: vigente al 12 de diciembre de 2026. Las plantillas se pegan a mano en Supabase; **guardar cada una** para que se apliquen.
 
 Dónde pegarlas: Supabase → Authentication → Emails → Templates. En cada plantilla hay dos campos: **Subject** (asunto) y **Message body** (cuerpo, en HTML). Pega el asunto y el cuerpo tal cual; las variables `{{ .ConfirmationURL }}` y `{{ .Email }}` las rellena Supabase.
 
@@ -62,6 +62,6 @@ La app no usa un enlace para recuperar la contraseña: pide un **código de 6 d�
 
 ## Pendiente
 
-- **Colores:** estas plantillas usan el violeta heredado; la identidad de EVA es la Paleta 1 · Pizarra (azul `#0369B2`, ámbar). Cambiar `#5b21b6`, `#6b4bb0` y `#f4f1fa` por los de la marca cuando se decida (ver [PENDIENTES](../PENDIENTES.md), P-12).
+- **Colores:** estas plantillas aún usan el violeta heredado (el sitio web `EVA-Web` ya migró a Paleta 1 · Pizarra); la identidad de EVA es la Paleta 1 · Pizarra (azul `#0369B2`, ámbar `#E8A317`). Cambiar `#5b21b6`, `#6b4bb0` y `#f4f1fa` por los de la marca cuando se decida (ver [PENDIENTES](../PENDIENTES.md), P-12).
 - **Site URL:** el enlace de confirmación lleva a `https://www.eva-app.lat/confirmado/` (Authentication → URL Configuration).
 - Las plantillas «Magic link», «Change email address», «Invite user» y «Reauthentication» no se usan todavía; se traducen cuando se activen esas funciones.

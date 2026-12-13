@@ -2,7 +2,7 @@
 
 Qué es secreto, dónde vive cada valor, cómo se rota y qué protecciones tiene el sistema.
 
-> Estado: vigente al 17 de noviembre de 2026. **Este documento nunca contiene valores**, solo nombres y ubicaciones.
+> Estado: vigente al 12 de diciembre de 2026. **Este documento nunca contiene valores**, solo nombres y ubicaciones.
 
 ## 1. Reglas
 

@@ -2,7 +2,7 @@
 
 Cómo preparar el entorno, trabajar en el código, probarlo y entregarlo. Está pensada para retomar el proyecto después de semanas sin tocarlo.
 
-> Estado: vigente al 17 de noviembre de 2026. Qué construir y por qué está en [`../especificacion/`](../especificacion/00-README.md); cómo se publica, en [02](02-despliegue-y-publicacion.md).
+> Estado: vigente al 12 de diciembre de 2026. Qué construir y por qué está en [`../especificacion/`](../especificacion/00-README.md); cómo se publica, en [02](02-despliegue-y-publicacion.md).
 
 ## 1. Qué hay y dónde
 
@@ -10,7 +10,7 @@ Cómo preparar el entorno, trabajar en el código, probarlo y entregarlo. Está 
 | --- | --- | --- | --- |
 | `EVA-Backend` | API (Fastify), motor de cálculo, migraciones SQL | `Shiro-Vs/EVA-Backend` (privado) | TypeScript, Node 22 |
 | `EVA-Frontend` | App Android (Expo / React Native) | `Shiro-Vs/EVA-Frontend` (público) | TypeScript |
-| `EVA-Web` | Sitio público: presentación, privacidad, términos | `Shiro-Vs/EVA-Web` (privado) | HTML y CSS |
+| `EVA-Web` | Sitio público: presentación, privacidad, términos, confirmación | `Shiro-Vs/EVA-Web` (privado) | Next.js 16 · React 19 · Tailwind 4 (TypeScript) |
 | `docs` | Documentación (esta carpeta) | vive dentro de `EVA-Backend/docs` (repo privado) | Markdown y HTML |
 
 **Regla de oro del proyecto:** la app **nunca calcula dinero**. Todo importe, prorrateo, reparto y total lo calcula la API; la app solo lo muestra con formato (`S/ 20.00`). Si una pantalla necesita un número nuevo, se pide a la API.
@@ -44,7 +44,7 @@ El PostgreSQL local es solo del proyecto: `.pgdata` está ignorado por git y no 
 | --- | --- |
 | `npm run dev` | API con recarga automática (`tsx watch`) |
 | `npm run typecheck` | Comprueba los tipos |
-| `npx vitest run` | Toda la suite (≈ 500 pruebas, 1–2 minutos). Necesita la base local encendida |
+| `npx vitest run` | Toda la suite (523 pruebas en 49 archivos, ≈ 1–2 min). Necesita la base local encendida |
 | `npx vitest run test/api/capture.test.ts` | Un archivo de pruebas |
 | `npm run openapi` | Regenera `openapi.json` (una prueba falla si está desactualizado) |
 | `npm run db:status` · `db:start` · `db:stop` | Gestionan el clúster local |
@@ -113,7 +113,7 @@ Abre la app con Expo Go (QR) o, si ya tienes el APK instalado, ábrelo desde el 
 | --- | --- |
 | `npx expo start` | Servidor de desarrollo (Metro, puerto 8081) |
 | `npx expo start --web` | La app en el navegador (sirve para revisar diseño; no hay Google ni notificaciones) |
-| `npm test` | Pruebas (Jest, ≈ 220) |
+| `npm test` | Pruebas (Jest, 471 pruebas en 20 suites) |
 | `npm run typecheck` | Comprueba los tipos |
 | `npx expo-doctor` | Revisa que las dependencias coincidan con el SDK |
 | `npm run publicar -- "mensaje"` | Publica una actualización por internet (ver [02 §5](02-despliegue-y-publicacion.md)) |
@@ -136,9 +136,10 @@ app/            rutas de expo-router (una carpeta o archivo por pantalla)
 src/api/        cliente de la API, sesión, caché sin conexión, login (Supabase, Google)
 src/components/ kit de interfaz v1, hojas inferiores, diálogos
 src/constants/  paletas de color, entidades bancarias
-src/context/    sesión, tema, diálogos
+src/context/    sesión, tema, módulos visibles y diálogos
 src/hooks/      useAsync, useSubmit, useDone…
 src/logic/      lógica de pantallas sin interfaz
+src/notifications/ recordatorios locales y canal Android
 src/screens/    pantallas por módulo
 src/security/   bloqueo con PIN y huella
 src/updates/    aviso de «hay una versión nueva»
@@ -148,7 +149,7 @@ src/updates/    aviso de «hay una versión nueva»
 
 Criterios que se fueron fijando al pulir las pantallas; seguirlos mantiene la app coherente.
 
-- **Colores:** la identidad es la **Paleta 1 · Pizarra** (azul de marca y acento ámbar). La Paleta 2 · Violeta es un tema alternativo. Los colores salen siempre de `useAppTheme()`; los únicos colores fijos permitidos son los de marcas externas (servicios, bancos).
+- **Colores:** la identidad principal es la **Paleta 1 · Pizarra** (azul de marca y acento ámbar), con **7 paletas** disponibles en *Más → Apariencia* (Pizarra, Violeta, Bosque, Espresso, Amatista, Malva y Glaciar), todas con modo claro y oscuro verificados en OKLCH/WCAG. Los colores salen siempre de `useAppTheme()`; los únicos colores fijos permitidos son los de marcas externas (servicios, bancos) y la paleta curada de 28 colores para categorías.
 - **Minimalismo:** listas planas con una barra de estado a la izquierda, no tarjetas por todo. Tarjetas solo para resúmenes (saldo, cuentas).
 - **Formularios compactos:** selectores en lugar de montones de botones; calendarios para fechas; botones del mismo tamaño y que se distinguen por color.
 - **Confirmaciones:** siempre con `useDialog` (`confirm`, `notify`, `success`, `fail`). Lo destructivo va en rojo, y el botón de **cancelar** es el destacado («Mantener»), para no incitar a borrar.
@@ -158,7 +159,7 @@ Criterios que se fueron fijando al pulir las pantallas; seguirlos mantiene la ap
 
 ## 5. Control de versiones
 
-- **Ramas:** `main` es siempre desplegable. El trabajo largo va en una rama (`feat/…`) que se fusiona a `main` cuando está probado. Hoy el frontend y el backend trabajan directo sobre `main` y una rama de entrega.
+- **Ramas:** `main` es siempre desplegable en los tres repositorios. El trabajo largo va en una rama (`feat/…`) que se fusiona a `main` cuando está probado.
 - **Commits:** en español, en imperativo y descriptivos («Sugerencias: POST /v1/suggestions envía…»). **Sin líneas de atribución automática** en los mensajes.
 - **Nunca se versiona:** `.env*` (salvo `.env.example`), claves, contraseñas, `.pgdata`, `.storage`, carpetas del editor o del asistente. El frontend es un **repositorio público**: antes de subir, comprobar que no entra ningún secreto (ver [04 §6](04-secretos-y-seguridad.md)).
 - **CI (GitHub Actions):**

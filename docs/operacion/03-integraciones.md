@@ -2,7 +2,7 @@
 
 Qué servicios externos usa EVA, para qué, cómo están configurados y qué pasa si fallan. Vista gráfica: [mapa del sistema](../mapa-eva.html).
 
-> Estado: vigente al 17 de noviembre de 2026. Los valores secretos **no** se anotan aquí: ver [04](04-secretos-y-seguridad.md).
+> Estado: vigente al 12 de diciembre de 2026. Los valores secretos **no** se anotan aquí: ver [04](04-secretos-y-seguridad.md).
 
 ## 1. Resumen
 
@@ -20,14 +20,14 @@ Qué servicios externos usa EVA, para qué, cómo están configurados y qué pas
 
 ## 2. Supabase
 
-- **Proyecto:** región São Paulo. Se usa **Auth**, **Postgres** y **Storage**; la Data API está apagada.
+- **Proyecto:** región East US (North Virginia). Se usa **Auth**, **Postgres** y **Storage**; la Data API está apagada.
 - **Auth:** correo y contraseña, más Google. Confirmación de correo activada.
   - **Site URL:** `https://www.eva-app.lat/confirmado/`.
   - **Redirect URLs:** `eva://auth-callback` y `https://www.eva-app.lat/**`.
   - **Google:** activado con los *Authorized Client IDs* de web y Android y la opción *Skip nonce check* (necesaria con el inicio de sesión nativo).
   - **Tokens:** la API los valida con las claves públicas (JWKS, ES256); no guarda ningún secreto de firma.
-- **SMTP propio:** los correos de Auth salen por Resend, remitente `EVA <noreply@eva-app.lat>`. Las plantillas en español están en [06](06-plantillas-de-correo.md).
-- **Storage:** bucket privado `eva-originals` para comprobantes y respaldos cifrados. La API usa la **clave secreta** (solo servidor). Verificación: `npm run storage:check`.
+- **SMTP propio:** los correos de Auth salen por Resend, remitente `EVA <no-reply@eva-app.lat>`. Las plantillas en español están en [06](06-plantillas-de-correo.md).
+- **Storage:** bucket privado `eva-files` para comprobantes, exportaciones y respaldos cifrados. La API usa la **clave secreta** (solo servidor). Verificación: `npm run storage:check`.
 - **Conexión a la base:** Session pooler (IPv4). Ver [02 §3](02-despliegue-y-publicacion.md).
 - **Límites del plan gratuito:** 500 MB de base y 1 GB de archivos; el proyecto se **pausa tras 7 días sin actividad** (la tarea diaria ya cuenta como actividad).
 
@@ -44,7 +44,7 @@ Configuración en Google Cloud (proyecto *EVAs*):
 | --- | --- |
 | Pantalla de consentimiento | Externa, en producción; dominios autorizados `eva-app.lat` y la URL de Supabase |
 | Cliente OAuth **Web** | ID público en `eas.json` y `.env` (`EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`); su secreto está en Supabase |
-| Cliente OAuth **Android** | Paquete `com.shirovs.eva` + huella SHA‑1 del certificado de firma de EAS |
+| Cliente OAuth **Android** | Paquete `lat.evaapp.eva` + huella SHA‑1 del certificado de firma de EAS |
 | URI de redirección autorizada | `https://<proyecto>.supabase.co/auth/v1/callback` |
 
 Si se **cambia el certificado de firma** (p. ej. al publicar en Google Play), hay que añadir su SHA‑1 al cliente Android o el inicio nativo deja de funcionar.
@@ -62,7 +62,7 @@ Si se **cambia el certificado de firma** (p. ej. al publicar en Google Play), ha
 
 **Idea:** cada usuario tiene una dirección personal (`gastos.<nombre>-<código>@in.eva-app.lat`). Reenvía allí las constancias de Yape, Plin o su banco y EVA las convierte en una **propuesta** de movimiento que el usuario confirma (la IA nunca registra sola).
 
-**Estado del código:** terminado y probado (`POST /webhooks/resend`, firma Svix, descarga de adjuntos, deduplicación, 508 pruebas verdes). **No se ha configurado** en Resend, DNS ni Render, y por eso no se probó con correo real.
+**Estado del código:** terminado y probado (`POST /webhooks/resend`, firma Svix, descarga de adjuntos, deduplicación, 523 pruebas verdes). **No se ha configurado** en Resend, DNS ni Render, y por eso no se probó con correo real.
 
 ### Pasos para activarlo (tú, cuando quieras)
 
@@ -79,9 +79,9 @@ Hasta completar los pasos 1–5 la ruta responde 404, así que no hay riesgo. Se
 
 ## 6. Inteligencia artificial (Gemini)
 
-- Modelo `gemini-2.5-flash` desde la API (`GEMINI_API_KEY`, solo servidor).
-- Usos: extraer movimientos de comprobantes (imagen, PDF, texto) y el análisis con chat sobre los datos del usuario.
-- **Cuota:** 30 usos diarios por usuario (`AI_DAILY_LIMIT`). Si la clave falta o la cuota de Google se agota, la captura cae al extractor heurístico (reglas de texto) y el análisis informa que no está disponible.
+- Modelo `gemini-2.5-flash` desde la API (`GEMINI_API_KEY`, solo servidor; `GEMINI_ANALYSIS_MODEL` opcional si se quiere separar el modelo de análisis).
+- Usos: extraer movimientos de comprobantes (imagen, PDF, texto), análisis con chat, consejo del día y respaldo en sugerencia inteligente de categorías (`POST /v1/categories/suggest` en modo JSON estricto, con presupuesto de razonamiento desactivado).
+- **Cuota:** 30 usos diarios por usuario (`CAPTURE_DAILY_LIMIT`). Si la clave falta o la cuota de Google se agota, la captura cae al extractor heurístico (reglas de texto), la sugerencia de categorías opera solo con nombre + historial y el análisis informa que no está disponible.
 - **Privacidad:** el análisis recibe cifras ya calculadas por la API; el modelo **no calcula dinero**. Los comprobantes se envían para leerse y los originales se borran a los 90 días.
 
 ## 7. Tarea diaria (cron-job.org)
@@ -101,5 +101,5 @@ Descrita en [02 §7](02-despliegue-y-publicacion.md). Se autentica con la cabece
 | «No se pudo conectar» tras un rato sin usar | Render dormido | Esperar 1 minuto y reintentar; ver [05](05-mantenimiento-y-problemas.md) |
 | No llegan correos de confirmación | Plantilla o SMTP | Supabase → Auth → SMTP; Resend → Logs |
 | Google falla solo en el APK | SHA‑1 o ID de cliente equivocado | Google Cloud → Credenciales |
-| «Sin cuota de IA» | Límite diario o de Google | Render → logs; `AI_DAILY_LIMIT` |
+| «Sin cuota de IA» | Límite diario o de Google | Render → logs; `CAPTURE_DAILY_LIMIT` |
 | La tarea diaria no corre | Error en cron-job.org | Su historial de ejecuciones |

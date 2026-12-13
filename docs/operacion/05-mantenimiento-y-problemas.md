@@ -2,7 +2,7 @@
 
 Rutinas periódicas, límites de los planes gratuitos y qué hacer cuando algo falla.
 
-> Estado: vigente al 17 de noviembre de 2026.
+> Estado: vigente al 12 de diciembre de 2026.
 
 ## 1. Rutinas
 
@@ -44,7 +44,7 @@ Rutinas periódicas, límites de los planes gratuitos y qué hacer cuando algo f
 ### El despliegue de Render falla
 - **«Environment variable … required»:** falta una variable secreta en el panel; crearla y redesplegar.
 - **Error de compilación:** reproducir en local con `npm ci --include=dev && npm run typecheck`.
-- **Error de base de datos al arrancar:** una migración pendiente. Ejecutar `npm run db:migrate:prod` y reiniciar.
+- **Error de base de datos al arrancar:** revisar los logs de la auto-migración en `src/main.ts` (`migrate(DATABASE_URL)`). Si una migración falló a medias o hay conflicto de hash, corregir con una migración nueva (nunca editar una ya aplicada). Para correr migraciones desde local contra producción, usar `npm run db:migrate` cargando `.env.supabase`.
 
 ### No llega el correo de confirmación o de código
 1. Resend → *Logs*: ¿salió? ¿rebotó?
