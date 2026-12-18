@@ -74,6 +74,7 @@ async function toView(ctx: Ctx, l: LoanRow) {
     id: l.id, contactId: l.contact_id, contactName: l.contact_name, principal: formatMoney(parseMoney(l.principal)), openedOn: l.opened_on, origin: l.origin,
     // Estado derivado: el préstamo se cierra cuando todos sus componentes están saldados.
     status: pending === 0n ? 'closed' : 'open', pending: formatMoney(pending),
+    note: l.note,
     conversion: l.trigger ? { trigger: l.trigger, reason: l.reason } : null,
     createdAt: ts(l.created_at),
     components: comps.map((c) => ({
