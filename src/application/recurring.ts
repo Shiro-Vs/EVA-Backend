@@ -151,11 +151,29 @@ export async function patchTemplate(ctx: Ctx, id: string, version: number, p: Pa
 
 export async function setTemplateStatus(ctx: Ctx, id: string, status: 'active' | 'paused' | 'archived') {
   const t = await loadTemplate(ctx, id, true);
+  // Al archivar se limpian las ocurrencias pendientes para que dejen de aparecer en «Por decidir».
+  if (status === 'archived') {
+    await sql`delete from expected_occurrence where owner_id = ${ctx.ownerId} and template_id = ${id} and status = 'pending'`.execute(ctx.trx);
+  }
   // Reanudar no inunda de propuestas lo que pasó mientras estuvo en pausa: se retoma desde hoy.
   const through = status === 'active' && t.status !== 'active' ? formatISO(ctx.today - 1 > parseISO(t.generated_through) ? ctx.today - 1 : parseISO(t.generated_through)) : t.generated_through;
   await sql`update recurring_template set status = ${status}, generated_through = ${through} where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: `recurring.${status}`, entityType: 'recurring_template', entityId: id });
   return getTemplate(ctx, id);
+}
+
+/** Elimina una plantilla recurrente SOLO si no tiene ocurrencias confirmadas (movimientos reales). */
+export async function deleteTemplate(ctx: Ctx, id: string) {
+  const t = await loadTemplate(ctx, id, true);
+  const c = await one<{ n: string }>(ctx.trx, sql<{ n: string }>`
+    select count(*) as n from expected_occurrence where owner_id = ${ctx.ownerId} and template_id = ${id} and status = 'confirmed'`);
+  if (Number(c?.n ?? 0) > 0) {
+    throw conflict('RECURRING_IN_USE', 'Esta recurrencia ya tiene movimientos confirmados: no se puede eliminar. Puedes archivarla', { usage: { confirmados: Number(c!.n) } });
+  }
+  await sql`delete from expected_occurrence where owner_id = ${ctx.ownerId} and template_id = ${id}`.execute(ctx.trx);
+  await sql`delete from recurring_template where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
+  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'recurring.delete', entityType: 'recurring_template', entityId: id, changes: { name: t.name } });
+  return { id, deleted: true };
 }
 
 // ───────────────────────── Ocurrencias ─────────────────────────
@@ -175,7 +193,7 @@ const occView = (o: OccRow) => ({
 /** Lo que espera una respuesta del usuario: ocurrencias vencidas sin decidir y lo que viene en los próximos días. */
 export async function pending(ctx: Ctx, within = 7) {
   await syncRecurring(ctx);
-  const due = await rows<OccRow>(ctx.trx, sql<OccRow>`${occSel} where o.owner_id = ${ctx.ownerId} and o.status = 'pending' order by o.due_date, o.created_at`);
+  const due = await rows<OccRow>(ctx.trx, sql<OccRow>`${occSel} where o.owner_id = ${ctx.ownerId} and o.status = 'pending' and t.status <> 'archived' order by o.due_date, o.created_at`);
   const upcoming = [];
   const horizon = ctx.today + within;
   for (const t of await rows<TplRow>(ctx.trx, sql<TplRow>`${sel} where t.owner_id = ${ctx.ownerId} and t.status = 'active'`)) {

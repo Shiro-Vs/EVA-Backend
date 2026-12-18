@@ -162,4 +162,27 @@ describe('Movimientos que ya existen (RN-RE04)', () => {
     const t = await tpl(w);
     expect((await api.get((await api.newUser()).token, `/recurring/templates/${t.id}`)).status).toBe(404);
   });
+
+  it('archivar limpia ocurrencias pendientes; eliminar borra plantillas sin confirmadas y bloquea las usadas', async () => {
+    const w = await world();
+    const t1 = await tpl(w, { name: 'Diaria por error', interval: { unit: 'day', count: 1 }, startDate: '2026-10-10' });
+    expect((await pending(w, 0)).due.length).toBeGreaterThanOrEqual(3);
+    const del1 = await api.post(w.u.token, `/recurring/templates/${t1.id}/delete`, {});
+    expect(del1.status, JSON.stringify(del1.body)).toBe(200);
+    expect(del1.body).toEqual({ id: t1.id, deleted: true });
+    expect((await api.get(w.u.token, `/recurring/templates/${t1.id}`)).status).toBe(404);
+    expect((await pending(w, 0)).due).toHaveLength(0);
+
+    const t2 = await tpl(w, { name: 'Alquiler usado', startDate: '2026-09-01' });
+    const [sep] = (await pending(w, 0)).due;
+    await api.post(w.u.token, `/recurring/occurrences/${sep.id}/confirm`, {});
+    expect((await pending(w, 0)).due).toHaveLength(1); // octubre pendiente
+    const del2 = await api.post(w.u.token, `/recurring/templates/${t2.id}/delete`, {});
+    expect(del2.status).toBe(409);
+    expect(del2.body.error.code).toBe('RECURRING_IN_USE');
+    const arch = await api.post(w.u.token, `/recurring/templates/${t2.id}/archive`, {});
+    expect(arch.status).toBe(200);
+    expect(arch.body.status).toBe('archived');
+    expect((await pending(w, 0)).due).toHaveLength(0); // la pendiente de octubre se limpió al archivar
+  });
 });

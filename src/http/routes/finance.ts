@@ -66,6 +66,10 @@ export function financeRoutes(app: FastifyInstance, deps: HttpDeps) {
       return withCtx(deps, req, (ctx) => recurring.setTemplateStatus(ctx, id, status));
     });
   }
+  app.post('/recurring/templates/:id/delete', async (req) => {
+    const { id } = parse(idParam, req.params);
+    return withCtx(deps, req, (ctx) => recurring.deleteTemplate(ctx, id));
+  });
   app.get('/recurring/pending', async (req) => {
     const q = parse(s.recurringPendingQuery, req.query);
     return withCtx(deps, req, (ctx) => recurring.pending(ctx, q.within));
