@@ -58,7 +58,7 @@ export function exportPdf(tables: ExportTable[], meta: ExportMeta): Promise<Buff
           const y = doc.y + 2;
           doc.font('Helvetica').fontSize(8).fillColor('#333').text(String(r.name ?? '').slice(0, 28), 40, y, { width: 130 });
           const w = Math.max(2, (Number(r.total ?? 0) / max) * (W - 220));
-          doc.rect(175, y, w, 9).fill('#3B82F6');
+          doc.rect(175, y, w, 9).fill('#0369B2');
           doc.fillColor('#333').text(money(r.total ?? null), 180 + w, y, { width: 80 });
           doc.y = y + 15;
         }
