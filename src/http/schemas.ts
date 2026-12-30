@@ -1,11 +1,12 @@
 import { z } from 'zod';
+import { isTimeZone } from '../domain/localDate.js';
 
 export const uuid = z.uuid();
 export const isoTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Se espera HH:MM (24 horas)');
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Se espera YYYY-MM-DD');
 /** Importe positivo con hasta 2 decimales, como cadena (13 §1). */
-export const money = z.string().regex(/^\d+(\.\d{1,2})?$/, 'Importe inválido: use una cadena decimal como "20.00"');
-export const signedMoney = z.string().regex(/^-?\d+(\.\d{1,2})?$/, 'Importe inválido');
+export const money = z.string().regex(/^0*\d{1,12}(\.\d{1,2})?$/, 'Importe inválido: use una cadena decimal como "20.00" (hasta 12 cifras enteras)');
+export const signedMoney = z.string().regex(/^-?0*\d{1,12}(\.\d{1,2})?$/, 'Importe inválido');
 const text = (max = 120) => z.string().trim().min(1).max(max);
 const optText = (max = 200) => z.string().trim().max(max).nullish();
 
@@ -15,6 +16,7 @@ export const profilePatch = z.object({
   displayName: text(80).optional(),
   defaultFreeDays: z.number().int().min(0).max(365).optional(),
   exitDaysLimit: z.number().int().min(0).max(365).nullable().optional(),
+  timezone: z.string().trim().min(1).max(60).refine(isTimeZone, 'Zona horaria desconocida').optional(),
   avatarDataUrl: z.string().regex(/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/, 'Imagen inválida (usa JPG, PNG o WEBP)').max(500_000, 'La imagen es demasiado grande').nullable().optional(),
 }).strict();
 
@@ -36,6 +38,12 @@ export const accountCreate = z.object({
   openingBalance: z.object({ amount: signedMoney, date: isoDate.optional() }).strict().optional(),
 }).strict();
 
+/** Qué hacer si una salida de dinero usa lo reservado para metas (RN-GO04) o deja la cuenta en negativo (D-94). */
+const reserveDecision = {
+  goalDeductions: z.array(z.object({ goalId: uuid, amount: money }).strict()).max(20).optional(),
+  acceptReserveShortfall: z.boolean().optional(), acceptNegativeBalance: z.boolean().optional(),
+};
+
 export const accountPatch = z.object({
   name: text(60).optional(), color: optText(20), icon: optText(40), isDefault: z.boolean().optional(), excludeFromTotal: z.boolean().optional(),
 }).strict();
@@ -52,7 +60,7 @@ export const operationCreate = z.object({
   categoryId: uuid.nullish(),
   contactId: uuid.nullish(),
   goalDeductions: z.array(z.object({ goalId: uuid, amount: money }).strict()).max(20).optional(),
-  acceptReserveShortfall: z.boolean().optional(),
+  acceptReserveShortfall: z.boolean().optional(), acceptNegativeBalance: z.boolean().optional(),
 }).strict();
 
 export const reverseBody = z.object({ reason: text(200), date: isoDate.optional() }).strict();
@@ -165,14 +173,14 @@ export const loanBody = z.object({
   earlyPayoff: z.enum(['keep', 'accrued']).optional(),
   note: optText(200),
 }).strict();
-export const loanCreate = loanBody.extend({ previewToken: z.string().min(10) }).strict();
+export const loanCreate = loanBody.extend({ ...reserveDecision, previewToken: z.string().min(10) }).strict();
 export const loanPaymentBody = z.object({
   amount: money, accountId: uuid, paidOn: isoDate.optional(),
   allocations: z.array(z.object({ chargeId: uuid, amount: money }).strict()).max(200).optional(), onRemainder: z.literal('keep').optional(),
 }).strict();
-export const loanPaymentCreate = loanPaymentBody.extend({ previewToken: z.string().min(10) }).strict();
+export const loanPaymentCreate = loanPaymentBody.extend({ ...reserveDecision, previewToken: z.string().min(10) }).strict();
 export const loanPayoffBody = z.object({ accountId: uuid, paidOn: isoDate.optional() }).strict();
-export const loanPayoffCreate = loanPayoffBody.extend({ previewToken: z.string().min(10) }).strict();
+export const loanPayoffCreate = loanPayoffBody.extend({ ...reserveDecision, previewToken: z.string().min(10) }).strict();
 export const lateFeeBody = z.object({ mode: z.enum(['fixed', 'percent']), amount: money.nullish(), ratePercent: percent.nullish() }).strict();
 export const lateFeeCreate = lateFeeBody.extend({ previewToken: z.string().min(10) }).strict();
 export const tokenOnly = z.object({ previewToken: z.string().min(10) }).strict();
@@ -189,7 +197,7 @@ export const recurringListQuery = z.object({ status: z.enum(['active', 'paused',
 export const recurringPendingQuery = z.object({ within: z.coerce.number().int().min(0).max(90).default(7) });
 export const occurrenceConfirm = z.object({
   amount: money.optional(), accountId: uuid.optional(), date: isoDate.optional(), description: z.string().trim().max(200).optional(), categoryId: uuid.nullish(),
-  goalDeductions: z.array(z.object({ goalId: uuid, amount: money }).strict()).max(20).optional(), acceptReserveShortfall: z.boolean().optional(),
+  goalDeductions: z.array(z.object({ goalId: uuid, amount: money }).strict()).max(20).optional(), acceptReserveShortfall: z.boolean().optional(), acceptNegativeBalance: z.boolean().optional(),
 }).strict();
 export const occurrenceSkip = z.object({ note: z.string().trim().max(200).optional() }).strict();
 export const occurrenceLink = z.object({ operationId: uuid }).strict();
@@ -308,7 +316,7 @@ export const operationPatch = z.object({
 export const receiptPatch = z.object({ note: z.string().trim().max(200).nullable().optional() }).strict();
 
 export const operationCorrection = z.object({ amount: money.optional(), accountId: uuid.optional(), toAccountId: uuid.optional(), date: isoDate.optional() }).strict();
-export const operationCorrectionCreate = operationCorrection.extend({ reason: text(200), previewToken: z.string().min(10) }).strict();
+export const operationCorrectionCreate = operationCorrection.extend({ ...reserveDecision, reason: text(200), previewToken: z.string().min(10) }).strict();
 
 export const receiptCorrection = z.object({
   amount: money.optional(),
@@ -337,7 +345,7 @@ export const exitBody = z.object({ reason: text(200) }).strict();
 export const exitCreate = exitBody.extend({ previewToken: z.string().min(10) }).strict();
 
 export const refundCreate = z.object({ receiptId: uuid, amount: money, reason: text(200) }).strict();
-export const refundPay = z.object({ accountId: uuid, paidOn: isoDate.optional(), note: z.string().trim().max(200).optional() }).strict();
+export const refundPay = z.object({ accountId: uuid, paidOn: isoDate.optional(), note: z.string().trim().max(200).optional(), ...reserveDecision }).strict();
 export const refundListQuery = z.object({ status: z.enum(['planned', 'paid', 'cancelled']).optional(), contactId: uuid.optional() });
 export const loanListQuery = z.object({ contactId: uuid.optional() });
 
@@ -352,7 +360,7 @@ export const receiptBody = z.object({
 }).strict();
 export const receiptCreate = receiptBody.extend({ previewToken: z.string().min(10) }).strict();
 
-export const supplierBody = z.object({ accountId: uuid, amount: money, paidOn: isoDate.optional(), note: z.string().trim().max(200).optional() }).strict();
+export const supplierBody = z.object({ accountId: uuid, amount: money, paidOn: isoDate.optional(), note: z.string().trim().max(200).optional(), ...reserveDecision }).strict();
 export const reasonBody = z.object({ reason: z.string().trim().min(1).max(200) }).strict();
 export const moveBody = z.object({ subscriptionId: uuid }).strict();
 
@@ -367,14 +375,6 @@ export const captureDocumentCreate = z.object({
   sender: z.string().trim().max(200).optional(),
 }).strict().refine((v) => v.contentBase64 || v.text, { message: 'Envía el archivo (contentBase64) o el texto', path: ['contentBase64'] })
   .refine((v) => v.origin === 'text' || v.contentBase64, { message: 'Una foto o PDF requiere contentBase64', path: ['contentBase64'] });
-export const captureInboundEmail = z.object({
-  to: z.string().trim().min(3).max(200),
-  from: z.string().trim().max(200).optional(),
-  subject: z.string().trim().max(300).optional(),
-  text: z.string().max(200_000).optional(),
-  messageId: z.string().trim().max(300).optional(),
-  attachments: z.array(z.object({ filename: z.string().max(200).optional(), mime: z.string().max(100), contentBase64: z.string().min(4) }).strict()).max(10).optional(),
-}).strict();
 export const captureDocsQuery = z.object({ status: z.enum(['received', 'proposed', 'failed', 'discarded', 'no_transaction', 'loan_document']).optional() });
 export const captureProposalsQuery = z.object({ status: z.enum(['pending', 'accepted', 'linked', 'discarded']).default('pending') });
 export const proposalPatch = z.object({
@@ -384,7 +384,7 @@ export const proposalPatch = z.object({
 }).strict();
 export const proposalAccept = z.object({
   previewToken: z.string().min(10), acknowledgeDuplicates: z.boolean().optional(),
-  goalDeductions: z.array(z.object({ goalId: uuid, amount: money }).strict()).max(20).optional(), acceptReserveShortfall: z.boolean().optional(),
+  goalDeductions: z.array(z.object({ goalId: uuid, amount: money }).strict()).max(20).optional(), acceptReserveShortfall: z.boolean().optional(), acceptNegativeBalance: z.boolean().optional(),
 }).strict();
 export const proposalBatch = z.object({
   items: z.array(z.object({ id: uuid, previewToken: z.string().min(10), acknowledgeDuplicates: z.boolean().optional() }).strict()).min(1).max(50),
@@ -438,7 +438,7 @@ const bankLoanPaymentFields = {
 export const bankLoanPaymentPreview = z.object(bankLoanPaymentFields).strict();
 export const bankLoanPaymentCreate = z.object({
   ...bankLoanPaymentFields, previewToken: z.string().min(10),
-  goalDeductions: z.array(z.object({ goalId: uuid, amount: money }).strict()).max(20).optional(), acceptReserveShortfall: z.boolean().optional(),
+  goalDeductions: z.array(z.object({ goalId: uuid, amount: money }).strict()).max(20).optional(), acceptReserveShortfall: z.boolean().optional(), acceptNegativeBalance: z.boolean().optional(),
 }).strict();
 export const bankLoanPaymentReverse = z.object({ reason: text(200) }).strict();
 

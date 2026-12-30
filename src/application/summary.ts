@@ -5,6 +5,7 @@ import { one, rows } from '../infra/db/db.js';
 import { DELETED_ACCOUNT_MARKER } from './accounts.js';
 import type { Ctx } from './context.js';
 import { ledgerTotals } from './loanLedger.js';
+import { openReceivables } from './receivables.js';
 import { syncRecurring } from './recurring.js';
 import { syncAllSubscriptions } from './sync.js';
 
@@ -33,12 +34,18 @@ export async function summary(ctx: Ctx) {
     left join v_account_balance b on b.account_id = a.id and b.owner_id = a.owner_id
     where a.owner_id = ${ctx.ownerId} and a.status = 'active' and a.type = 'credit' and d.credit_line is not null`);
 
-  const rec = await one<{ pending: string; overdue: string; debtors: string }>(ctx.trx, sql<{ pending: string; overdue: string; debtors: string }>`
-    select coalesce(sum(b.pending_amount), 0.00) as pending,
-           coalesce(sum(b.pending_amount) filter (where d.effective_due_date < ${today}::date), 0.00) as overdue,
-           count(distinct b.contact_id) filter (where b.pending_amount > 0) as debtors
-    from v_obligation_balance b join v_charge_due d on d.obligation_id = b.obligation_id
-    where b.owner_id = ${ctx.ownerId} and b.pending_amount > 0`);
+  // Todo lo que te deben: cargos de servicios + cuentas por cobrar abiertas (D-90). Sin contacto, cada nombre cuenta como una persona.
+  const rec = await one<{ pending: string; overdue: string; debtors: string; receivables: string }>(ctx.trx, sql<{ pending: string; overdue: string; debtors: string; receivables: string }>`
+    with debt as (
+      select b.contact_id::text as who, b.pending_amount as pending, d.effective_due_date as due, false as receivable
+      from v_obligation_balance b join v_charge_due d on d.obligation_id = b.obligation_id
+      where b.owner_id = ${ctx.ownerId} and b.pending_amount > 0
+      union all
+      select coalesce(r.contact_id::text, lower(btrim(r.counterparty_name))), r.pending, r.due_date, true
+      from ${openReceivables} r where r.owner_id = ${ctx.ownerId} and r.pending > 0)
+    select coalesce(sum(pending), 0.00) as pending, coalesce(sum(pending) filter (where due < ${today}::date), 0.00) as overdue,
+           count(distinct who) as debtors, coalesce(sum(pending) filter (where receivable), 0.00) as receivables
+    from debt`);
 
   const credit = await one<{ free: string; reserved: string }>(ctx.trx, sql<{ free: string; reserved: string }>`
     select coalesce(sum(free), 0.00) as free, coalesce(sum(reserved), 0.00) as reserved from v_receipt_availability where owner_id = ${ctx.ownerId}`);
@@ -65,7 +72,7 @@ export async function summary(ctx: Ctx) {
     asOf: today,
     balance: { net: m(bal?.net), accounts: Number(bal?.n ?? 0) },
     creditLines: { total: m(creditLines?.total), available: m(creditLines?.available), cards: Number(creditLines?.cards ?? 0) },
-    receivable: { pending: m(rec?.pending), overdue: m(rec?.overdue), debtors: Number(rec?.debtors ?? 0), creditFree: m(credit?.free), creditReserved: m(credit?.reserved) },
+    receivable: { pending: m(rec?.pending), overdue: m(rec?.overdue), debtors: Number(rec?.debtors ?? 0), receivables: m(rec?.receivables), creditFree: m(credit?.free), creditReserved: m(credit?.reserved) },
     subscriptions: { active: Number(subs?.active ?? 0), currentCycleTotal: m(subs?.total) },
     recurring: { pending: Number(rec2?.n ?? 0) }, // ocurrencias por decidir (nada se registra solo)
     loans, // préstamos del libro: por cobrar (otorgados) y por pagar (recibidos)

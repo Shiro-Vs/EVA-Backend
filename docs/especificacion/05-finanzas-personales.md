@@ -8,7 +8,7 @@ Reglas consolidadas de cuentas, movimientos, clasificación, presupuestos, metas
 | --- | --- | --- |
 | RN-AC01 | Tipos de cuenta: **bancaria/ahorro, crédito, efectivo, billetera o tarjeta digital**. Marca, entidad y canal son **atributos**, no tablas por marca. | C |
 | RN-AC02 | Cada cuenta tiene **un único saldo real** (o deuda, si es de crédito). Saldo = Σ asientos, no un campo editable. | C |
-| RN-AC03 | **Yape/Plin** son un *canal* vinculado a una cuenta real **o** una cuenta independiente (por ejemplo, ligada a un DNI), según el caso. En modo vinculado, un movimiento afecta la cuenta real **una vez**; nunca se suma un saldo Yape extra. | C |
+| RN-AC03 | **Yape/Plin** se registran como una cuenta propia de tipo **billetera**. El canal vinculado a una cuenta bancaria no está construido (D-98). | C |
 | RN-AC04 | Una tarjeta digital puede ser instrumento de una cuenta o producto con saldo propio. Al configurarla se identifica la relación para evitar doble conteo. | C |
 | RN-AC05 | La **línea de crédito disponible no es dinero propio**. | C |
 | RN-AC06 | **Saldo inicial**: saldo real actual (o deuda actual de tarjeta) como **apertura**, sin crear ingreso ni gasto. No se cargan movimientos anteriores. | C |
@@ -66,7 +66,7 @@ Reglas consolidadas de cuentas, movimientos, clasificación, presupuestos, metas
 | RN-GO01 | Meta = **objetivo monetario**, fecha **opcional**, aportes **vinculados a cuentas reales**. No es una cuenta bancaria. | C |
 | RN-GO02 | **Aportar** = asignar dinero existente en una o varias cuentas (reserva), vincular una **transferencia real** de ahorro, o **programar** aportes como propuestas siempre confirmables. Asignar S/ 100 de un saldo de S/ 100 **no** crea ingreso, gasto ni saldo adicional. | C |
 | RN-GO03 | Vistas configurables: *saldo y avance de meta* **o** *total / reservado / libre* (1 000 total, 300 reservado, 700 libre). | C |
-| RN-GO04 | Si un gasto usa dinero reservado, **avisar y preguntar** de qué meta descontar **antes de confirmar**. | C |
+| RN-GO04 | Si un gasto usa dinero reservado, **avisar y preguntar** de qué meta descontar **antes de confirmar**. Vale para toda salida de dinero (D-89). Si la cuenta quedaría en negativo, también se avisa antes (D-94). | C |
 | RN-GO05 | **Varias metas por cuenta** permitidas; si Σ reservado supera el saldo de la cuenta, se avisa. El avance se mide con el reservado, no con el saldo total. | P D-30 |
 | RN-GO06 | EVA **no ejecuta** transferencias bancarias externas. | C |
 

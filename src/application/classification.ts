@@ -5,7 +5,7 @@ import { conflict, notFound, unprocessable } from '../http/errors.js';
 import { audit } from '../infra/audit.js';
 import { one, rows } from '../infra/db/db.js';
 import { checkPreviewToken, makePreviewToken } from '../infra/preview.js';
-import { assertActiveCategory } from './categories.js';
+import { assertActiveCategory, kindFits, type CategoryKind } from './categories.js';
 import { ts, type Ctx } from './context.js';
 
 export interface RuleInput {
@@ -22,11 +22,11 @@ export interface RuleInput {
 
 interface RuleRow {
   id: string; name: string; priority: number; status: string; account_id: string | null; direction: 'income' | 'expense' | null; amount_min: string | null; amount_max: string | null;
-  text_contains: string | null; action: 'assign' | 'suggest'; category_id: string; category_name: string; version: number; created_at: unknown; created_ms: string;
+  text_contains: string | null; action: 'assign' | 'suggest'; category_id: string; category_name: string; category_kind: CategoryKind; version: number; created_at: unknown; created_ms: string;
 }
 
 const base = sql`
-  select r.id, r.name, r.priority, r.status, r.account_id, r.direction, r.amount_min, r.amount_max, r.text_contains, r.action, r.category_id, c.name as category_name,
+  select r.id, r.name, r.priority, r.status, r.account_id, r.direction, r.amount_min, r.amount_max, r.text_contains, r.action, r.category_id, c.name as category_name, c.kind as category_kind,
          r.version, r.created_at, (extract(epoch from r.created_at) * 1000)::bigint::text as created_ms
   from classification_rule r join category c on c.id = r.category_id and c.owner_id = r.owner_id`;
 
@@ -64,7 +64,7 @@ async function validate(ctx: Ctx, i: RuleInput) {
     const a = await one(ctx.trx, sql`select 1 from account where owner_id = ${ctx.ownerId} and id = ${i.accountId}`);
     if (!a) throw notFound('Account');
   }
-  await assertActiveCategory(ctx, i.categoryId);
+  await assertActiveCategory(ctx, i.categoryId, i.direction ?? undefined);
   return draft;
 }
 
@@ -111,13 +111,16 @@ async function activeRules(ctx: Ctx): Promise<Array<{ rule: Rule; row: RuleRow }
   return r.map((row) => ({ rule: toRule(row), row }));
 }
 
+/** Una regla sin dirección no puede poner una categoría de ingreso en un gasto, ni al revés (D-97). */
+const rulesFor = (all: Array<{ rule: Rule; row: RuleRow }>, direction: 'income' | 'expense') => all.filter((x) => kindFits(x.row.category_kind, direction)).map((x) => x.rule);
+
 const explain = (row: RuleRow) => ({ ruleId: row.id, ruleName: row.name, action: row.action, categoryId: row.category_id, categoryName: row.category_name, priority: row.priority });
 
 /** ¿Qué regla aplicaría a esta operación? Muestra la ganadora y las demás coincidencias (RN-CL06). */
 export async function suggest(ctx: Ctx, c: { accountId: string; direction: 'income' | 'expense'; amount: string; text?: string }) {
   const cand: Candidate = { accountId: c.accountId, direction: c.direction, amount: parseMoney(c.amount), text: c.text ?? '' };
   const all = await activeRules(ctx);
-  const { applied, matched } = pickRule(all.map((x) => x.rule), cand);
+  const { applied, matched } = pickRule(rulesFor(all, cand.direction), cand);
   const byId = new Map(all.map((x) => [x.row.id, x.row]));
   return { applied: applied ? explain(byId.get(applied.id)!) : null, matched: matched.map((m) => explain(byId.get(m.id)!)) };
 }
@@ -125,7 +128,7 @@ export async function suggest(ctx: Ctx, c: { accountId: string; direction: 'inco
 /** Clasifica una operación recién creada con las reglas del usuario (RN-CL04). `assign` fija la categoría; `suggest` solo la propone. */
 export async function autoClassify(ctx: Ctx, operationId: string, cand: Candidate) {
   const all = await activeRules(ctx);
-  const { applied } = pickRule(all.map((x) => x.rule), cand);
+  const { applied } = pickRule(rulesFor(all, cand.direction), cand);
   if (!applied) return null;
   const row = all.find((x) => x.row.id === applied.id)!.row;
   if (applied.action === 'assign') {
@@ -150,11 +153,11 @@ async function unclassified(ctx: Ctx, from?: string, to?: string) {
 
 async function buildApply(ctx: Ctx, from?: string, to?: string) {
   const all = await activeRules(ctx);
-  const rules = all.map((x) => x.rule);
   const items = [];
   for (const o of await unclassified(ctx, from, to)) {
     const amt = parseMoney(o.amount, { allowNegative: true });
-    const { applied } = pickRule(rules, { accountId: o.account_id, direction: amt < 0n ? 'expense' : 'income', amount: amt < 0n ? -amt : amt, text: o.description });
+    const direction = amt < 0n ? 'expense' : 'income';
+    const { applied } = pickRule(rulesFor(all, direction), { accountId: o.account_id, direction, amount: amt < 0n ? -amt : amt, text: o.description });
     if (!applied) continue;
     const row = all.find((x) => x.row.id === applied.id)!.row;
     items.push({ operationId: o.id, description: o.description, occurredOn: o.occurred_on, amount: formatMoney(amt), ...explain(row) });

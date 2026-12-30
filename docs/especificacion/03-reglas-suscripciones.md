@@ -29,7 +29,7 @@ Cada regla tiene un ID estable. **[C]** confirmada · **[P D-xx]** propuesta cer
 | RN-C08 | **Ciclo en curso que el proveedor desplaza** (Spotify al agregar miembro, YouTube al reactivar): el ciclo se acorta o alarga **solo si el administrador lo confirma**. Los cargos ya emitidos **conservan su monto**; solo se recorren los vencimientos de los cargos siguientes, **sin cobrar días adicionales**. | C |
 | RN-C09 | **Gracia y suspensión**: la gracia no tiene duración fija ni genera cobro. Una suspensión **no descuenta cuota** ni genera saldo a favor. La reactivación es un cambio de calendario con nueva ancla. | C |
 | RN-C10 | **Renovación adelantada**: el ciclo en curso se cierra en la nueva fecha y el siguiente empieza ahí. Los participantes ya cobrados por el ciclo en curso **no pagan dos veces ni reciben devolución** por los días recortados. Se exige vista previa. | P D-05 |
-| RN-C11 | Emisión de ciclos: el sistema mantiene generados el ciclo en curso y **uno futuro**; más ciclos por adelantado solo por acción explícita (anticipos). La generación es **idempotente** (reintentar no duplica). | P D-08 |
+| RN-C11 | Emisión de ciclos: el sistema mantiene generados el ciclo en curso y **uno futuro**; más ciclos por adelantado solo por acción explícita (anticipos). La generación es **idempotente** (reintentar no duplica). El cargo de cada participante aparece **4 días antes** de empezar su ciclo y vence ese día. | C D-08, D-96 |
 
 ## 3. Plazas y cuotas
 
@@ -40,7 +40,7 @@ Cada regla tiene un ID estable. **[C]** confirmada · **[P D-xx]** propuesta cer
 | RN-P03 | **Cuota sugerida** = `ceil( precio_anunciado / plazas_ocupadas )` a sol entero, incluyendo la plaza del administrador. Editable. No reemplaza cuotas ya acordadas. Ejemplo: 45 / 4 = 11.25 → **S/ 12**. | C/P D-07 |
 | RN-P04 | Una cuota nueva rige **desde el próximo ciclo**; no cambia el ciclo en curso. | C |
 | RN-P05 | Una cuota puede ser 0 (plaza propia o cortesía registrada como tal). Una cuota negativa no existe. | P |
-| RN-P06 | El total de un contacto es la suma de sus plazas y préstamos; siempre se puede desplegar el detalle por plaza y ciclo. | C |
+| RN-P06 | El total de un contacto es la suma de sus plazas, préstamos y cuentas por cobrar abiertas (D-90); siempre se puede desplegar el detalle por plaza y ciclo. | C |
 
 ## 4. Incorporación de participantes
 

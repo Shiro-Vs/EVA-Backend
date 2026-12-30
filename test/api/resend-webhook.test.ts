@@ -77,6 +77,11 @@ describe('POST /webhooks/resend', () => {
     const docs = (await a.get(u.token, '/capture/documents')).body.items;
     expect(docs).toHaveLength(1);
     expect(docs[0]).toMatchObject({ origin: 'email', sender: 'Yape <notificaciones@yape.pe>', subject: 'Constancia', status: 'proposed' });
+    // Otro usuario no ve el documento.
+    const other = await a.newUser();
+    expect((await a.get(other.token, `/capture/documents/${docs[0].id}`)).status).toBe(404);
+    // La antigua puerta genérica ya no existe (D-98).
+    expect((await a.call({ method: 'POST', url: '/webhooks/email', body: { to: addr, text: YAPE } })).status).toBe(404);
     await a2.app.close();
     await a.app.close();
     void send;

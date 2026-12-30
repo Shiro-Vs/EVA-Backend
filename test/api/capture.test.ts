@@ -343,57 +343,6 @@ describe('Lote (RN-CA07, D-15) y reglas por remitente (07 §5)', () => {
   });
 });
 
-describe('Correo entrante (D-52)', () => {
-  const hook = (u: { token: string }, body: unknown, secret = 'secreto-de-prueba-123456') =>
-    api.call({ method: 'POST', url: '/webhooks/email', body, headers: { 'x-inbound-secret': secret } });
-  const withMail = () => {
-    const a = makeApi({ extractor: createHeuristicExtractor(), env: { INBOUND_SECRET: 'secreto-de-prueba-123456' } });
-    a.setNow(new Date('2026-10-12T17:00:00Z'));
-    return a;
-  };
-
-  it('sin secreto configurado la ruta no existe; con secreto incorrecto responde 401', async () => {
-    expect((await api.call({ method: 'POST', url: '/webhooks/email', body: { to: 'x@y.z' }, headers: { 'x-inbound-secret': 'lo-que-sea-lo-que-sea' } })).status).toBe(404);
-    const a = withMail();
-    expect((await a.call({ method: 'POST', url: '/webhooks/email', body: { to: 'x@y.z' }, headers: { 'x-inbound-secret': 'incorrecto-incorrecto' } })).status).toBe(401);
-    await a.app.close();
-  });
-
-  it('un correo reenviado crea el documento del dueño de la dirección y se deduplica por id de mensaje', async () => {
-    const a = withMail();
-    const u = await a.newUser('Rosa');
-    await createAccount(a, u.token);
-    const addr = (await a.get(u.token, '/capture/inbox-address')).body.address;
-    const send = (body: unknown) => a.call({ method: 'POST', url: '/webhooks/email', body, headers: { 'x-inbound-secret': 'secreto-de-prueba-123456' } });
-    const mail = { to: addr, from: 'Yape <notificaciones@yape.pe>', subject: 'Constancia', text: YAPE, messageId: '<m1@yape.pe>' };
-    const r = await send(mail);
-    expect(r.status).toBe(202);
-    expect(r.body).toMatchObject({ accepted: true, duplicate: false });
-    const again = await send({ ...mail, text: YAPE + ' (reenviado)' }); // otro cuerpo, mismo id de mensaje
-    expect(again.body).toMatchObject({ accepted: true, duplicate: true, documentId: r.body.documentId });
-    const docs = (await a.get(u.token, '/capture/documents')).body.items;
-    expect(docs).toHaveLength(1);
-    expect(docs[0]).toMatchObject({ origin: 'email', sender: 'Yape <notificaciones@yape.pe>', status: 'proposed' });
-    // Dirección desconocida: se ignora sin revelar nada.
-    expect((await send({ ...mail, to: 'gastos.nadie-abc@eva.local', messageId: 'otro' })).body).toEqual({ accepted: false });
-    // Otro usuario no ve el documento.
-    const other = await a.newUser();
-    expect((await a.get(other.token, `/capture/documents/${docs[0].id}`)).status).toBe(404);
-    await a.app.close();
-  });
-
-  it('una dirección rotada deja de recibir', async () => {
-    const a = withMail();
-    const u = await a.newUser('Eva');
-    const old = (await a.get(u.token, '/capture/inbox-address')).body.address;
-    await a.post(u.token, '/capture/inbox-address/rotate');
-    const r = await a.call({ method: 'POST', url: '/webhooks/email', body: { to: old, text: YAPE, messageId: 'z' }, headers: { 'x-inbound-secret': 'secreto-de-prueba-123456' } });
-    expect(r.body).toEqual({ accepted: false });
-    expect((await a.get(u.token, '/capture/documents')).body.items).toEqual([]);
-    await a.app.close();
-  });
-});
-
 describe('Archivos y conservación de originales (RN-AR)', () => {
   const png = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64');
   it('una foto se guarda privada, se descarga solo por su dueño y se elimina sin tocar movimientos', async () => {

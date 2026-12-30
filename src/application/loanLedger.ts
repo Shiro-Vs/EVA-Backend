@@ -9,6 +9,7 @@ import { audit } from '../infra/audit.js';
 import { one, rows } from '../infra/db/db.js';
 import { checkPreviewToken, makePreviewToken } from '../infra/preview.js';
 import { ts, type Ctx } from './context.js';
+import { applyDeductions, decideReserve, type ReserveDecision } from './goals.js';
 import { activeAccount, insertOperation, resolveDate, reverseOperationCore } from './operations.js';
 
 const m = (v: bigint | string) => (typeof v === 'bigint' ? formatMoney(v) : formatMoney(parseMoney(v)));
@@ -97,8 +98,8 @@ export async function previewLoan(ctx: Ctx, i: LedgerInput) {
   };
 }
 
-export async function createLoan(ctx: Ctx, i: LedgerInput & { previewToken: string }) {
-  const { previewToken, ...input } = i;
+export async function createLoan(ctx: Ctx, i: LedgerInput & ReserveDecision & { previewToken: string }) {
+  const { previewToken, goalDeductions, acceptReserveShortfall, acceptNegativeBalance, ...input } = i;
   const party = await checkParties(ctx, input);
   const t = termsOf(ctx, input);
   checkPreviewToken(ctx.previewSecret, previewToken, { scope: 'loan.create', ownerId: ctx.ownerId, inputs: inputsOf(input), state: null }, ctx.nowMs);
@@ -116,11 +117,13 @@ export async function createLoan(ctx: Ctx, i: LedgerInput & { previewToken: stri
             ${t.finalDate === null ? null : formatISO(t.finalDate)}, ${input.paymentOrder ?? 'capital_first'}, ${input.earlyPayoff ?? 'keep'}, ${input.accountId ?? null},
             ${input.contactId ? null : input.counterpartyName!.trim()}, ${input.note?.trim() || null}) returning id`);
   if (input.accountId) {
+    const deductions = input.direction === 'lent' ? await decideReserve(ctx, input.accountId, t.principal, { goalDeductions, acceptReserveShortfall, acceptNegativeBalance }) : []; // RN-GO04
     // El capital que entra o sale NO es ingreso ganado ni gasto de consumo (RN-MV05): se marca como desembolso.
     const op = await insertOperation(ctx, {
       kind: input.direction === 'lent' ? 'expense' : 'income', date: t.opened, description: input.direction === 'lent' ? `Préstamo a ${party}` : `Préstamo de ${party}`,
       contactId: input.contactId ?? null, concept: 'loan_disbursement',
     }, [{ accountId: input.accountId, amount: input.direction === 'lent' ? -t.principal : t.principal }]);
+    await applyDeductions(ctx, input.accountId, op, deductions);
     await sql`update loan set disbursement_operation_id = ${op} where owner_id = ${ctx.ownerId} and id = ${loan!.id}`.execute(ctx.trx);
   }
   for (const d of drafts) await insertCharge(ctx, loan!.id, d);
@@ -181,6 +184,8 @@ async function principalOutstandingAt(ctx: Ctx, l: LoanRow, asOf: LocalDate) {
 /** Interés mensual de un préstamo sin fecha final: se crea al cumplirse cada período, de forma idempotente. */
 async function accrueOpen(ctx: Ctx, l: LoanRow) {
   if (l.engine !== 'ledger' || l.repayment_kind !== 'open' || l.interest_mode === 'none' || l.status !== 'open') return;
+  // Pagado por completo: se cierra y deja de generar interés (D-88). Si se revierte un pago, se reabre y se recalcula desde el principio.
+  if (await closeIfPaid(ctx, l.id)) return;
   const t = termsFromRow(l);
   const done = new Set((await rows<{ period_no: number }>(ctx.trx, sql<{ period_no: number }>`select period_no from loan_charge where loan_id = ${l.id} and concept = 'interest' and status <> 'void'`)).map((x) => x.period_no));
   const ends = periodEnds(t.opened, 1200);
@@ -191,6 +196,25 @@ async function accrueOpen(ctx: Ctx, l: LoanRow) {
     const interest = interestForPeriod(t, base);
     if (interest > 0n) await insertCharge(ctx, l.id, { concept: 'interest', due: ends[j - 1]!, amount: interest, periodNo: j });
   }
+}
+
+/** Cierra el préstamo si tuvo cargos y ya no queda nada pendiente. Devuelve si lo cerró. */
+async function closeIfPaid(ctx: Ctx, loanId: string): Promise<boolean> {
+  const active = (await chargesOf(ctx, loanId)).filter((c) => c.status === 'active');
+  if (active.length === 0 || active.some((c) => parseMoney(c.amount) > parseMoney(c.paid))) return false;
+  await sql`update loan set status = 'closed', closed_reason = 'Pagado' where owner_id = ${ctx.ownerId} and id = ${loanId} and status = 'open'`.execute(ctx.trx);
+  return true;
+}
+
+/** Préstamo del libro, bloqueado, con el interés al día y todavía abierto; si no, explica por qué no se puede operar. */
+async function openLedgerLoan(ctx: Ctx, loanId: string): Promise<LoanRow> {
+  const check = (l: LoanRow) => {
+    if (l.engine !== 'ledger') throw unprocessable('LOAN_NOT_LEDGER', 'Este préstamo viene de una deuda de servicios: se cobra con un cobro normal');
+    if (l.status !== 'open') throw unprocessable('LOAN_NOT_OPEN', 'El préstamo no está abierto');
+    return l;
+  };
+  await accrueOpen(ctx, check(await loadLoan(ctx, loanId, true)));
+  return check(await loadLoan(ctx, loanId));
 }
 
 const chargeView = (c: ChargeRow, today: string) => {
@@ -255,11 +279,7 @@ async function pendingItems(ctx: Ctx, loanId: string) {
 }
 
 async function buildPayPlan(ctx: Ctx, loanId: string, i: PaymentInput): Promise<PayPlan> {
-  let loan = await loadLoan(ctx, loanId, true);
-  if (loan.engine !== 'ledger') throw unprocessable('LOAN_NOT_LEDGER', 'Este préstamo viene de una deuda de servicios: se cobra con un cobro normal');
-  if (loan.status !== 'open') throw unprocessable('LOAN_NOT_OPEN', 'El préstamo no está abierto');
-  await accrueOpen(ctx, loan);
-  loan = await loadLoan(ctx, loanId);
+  const loan = await openLedgerLoan(ctx, loanId);
   const amount = parseMoney(i.amount);
   if (amount <= 0n) throw unprocessable('VALIDATION_ERROR', 'El importe debe ser positivo');
   const paidOn = resolveDate(ctx, i.paidOn);
@@ -314,12 +334,14 @@ export async function previewPayment(ctx: Ctx, loanId: string, i: PaymentInput) 
   };
 }
 
-async function writePayment(ctx: Ctx, p: PayPlan, accountId: string, kind: 'regular' | 'payoff', note: string) {
+async function writePayment(ctx: Ctx, p: PayPlan, accountId: string, kind: 'regular' | 'payoff', note: string, reserve: ReserveDecision) {
   const l = p.loan;
+  const deductions = l.direction === 'lent' ? [] : await decideReserve(ctx, accountId, p.amount, reserve); // RN-GO04
   // Un pago es UN movimiento real (RN-MV07); el capital que se devuelve no es gasto de consumo (RN-MV05).
   const op = await insertOperation(ctx, {
     kind: l.direction === 'lent' ? 'income' : 'expense', date: p.paidOn, description: note, contactId: l.contact_id, concept: 'loan_payment',
   }, [{ accountId, amount: l.direction === 'lent' ? p.amount : -p.amount }]);
+  await applyDeductions(ctx, accountId, op, deductions);
   const pay = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
     insert into loan_payment (owner_id, loan_id, operation_id, paid_on, amount, unapplied, kind) values (${ctx.ownerId}, ${l.id}, ${op}, ${formatISO(p.paidOn)}, ${m(p.amount)}, ${m(p.remainder)}, ${kind}) returning id`);
   for (const a of p.allocations) {
@@ -328,16 +350,14 @@ async function writePayment(ctx: Ctx, p: PayPlan, accountId: string, kind: 'regu
   return { paymentId: pay!.id, operationId: op };
 }
 
-export async function createPayment(ctx: Ctx, loanId: string, body: PaymentInput & { previewToken: string }) {
-  const { previewToken, ...i } = body;
+export async function createPayment(ctx: Ctx, loanId: string, body: PaymentInput & ReserveDecision & { previewToken: string }) {
+  const { previewToken, goalDeductions, acceptReserveShortfall, acceptNegativeBalance, ...i } = body;
   const p = await buildPayPlan(ctx, loanId, i);
   if (p.issues.length > 0) throw unprocessable(p.issues[0]!.code === 'REMAINDER' ? 'PAYMENT_REMAINDER' : 'OVER_ALLOCATION', 'The allocation is not valid', p.issues);
   checkPreviewToken(ctx.previewSecret, previewToken, { scope: 'loan.payment', ownerId: ctx.ownerId, inputs: payInputs(loanId, i), state: { pendings: p.pendings, alloc: p.allocations.map((a) => [a.chargeId, m(a.amount)]) } }, ctx.nowMs);
-  const w = await writePayment(ctx, p, i.accountId, 'regular', p.loan.direction === 'lent' ? 'Pago de préstamo recibido' : 'Pago de préstamo');
-  // Si ya no queda saldo pendiente en el préstamo (en préstamos con fecha/cuotas), cerrarlo en BD para no aceptar pagos fantasma.
-  if (p.loan.repayment_kind !== 'open' && (await pendingItems(ctx, loanId)).length === 0) {
-    await sql`update loan set status = 'closed', closed_reason = 'Pagado' where owner_id = ${ctx.ownerId} and id = ${loanId} and status = 'open'`.execute(ctx.trx);
-  }
+  const w = await writePayment(ctx, p, i.accountId, 'regular', p.loan.direction === 'lent' ? 'Pago de préstamo recibido' : 'Pago de préstamo', { goalDeductions, acceptReserveShortfall, acceptNegativeBalance });
+  // Sin saldo pendiente se cierra: no acepta pagos fantasma ni sigue generando interés, tampoco si no tenía fecha final (D-88).
+  await closeIfPaid(ctx, loanId);
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'loan.payment', entityType: 'loan', entityId: loanId, changes: { amount: m(p.amount), paymentId: w.paymentId, remainder: m(p.remainder) } });
   return { paymentId: w.paymentId, operationId: w.operationId, loan: await getLedgerLoan(ctx, loanId) };
 }
@@ -377,11 +397,7 @@ export async function reversePayment(ctx: Ctx, paymentId: string, reason: string
 interface PayoffLine { chargeId: string; concept: string; dueDate: string | null; pending: bigint; settle: bigint; action: 'full' | 'prorated' | 'void' }
 
 async function buildPayoff(ctx: Ctx, loanId: string) {
-  let loan = await loadLoan(ctx, loanId, true);
-  if (loan.engine !== 'ledger') throw unprocessable('LOAN_NOT_LEDGER', 'Este préstamo viene de una deuda de servicios: se cobra con un cobro normal');
-  if (loan.status !== 'open') throw unprocessable('LOAN_NOT_OPEN', 'El préstamo no está abierto');
-  await accrueOpen(ctx, loan);
-  loan = await loadLoan(ctx, loanId);
+  const loan = await openLedgerLoan(ctx, loanId);
   const t = termsFromRow(loan);
   const items = await pendingItems(ctx, loanId);
   const ends = periodEnds(t.opened, 1200);
@@ -431,7 +447,7 @@ export async function previewPayoff(ctx: Ctx, loanId: string, i: { accountId: st
   };
 }
 
-export async function payoff(ctx: Ctx, loanId: string, body: { accountId: string; paidOn?: string; previewToken: string }) {
+export async function payoff(ctx: Ctx, loanId: string, body: { accountId: string; paidOn?: string; previewToken: string } & ReserveDecision) {
   const p = await buildPayoff(ctx, loanId);
   checkPreviewToken(ctx.previewSecret, body.previewToken, { scope: 'loan.payoff', ownerId: ctx.ownerId, inputs: { loanId, accountId: body.accountId, paidOn: body.paidOn ?? null }, state: p.lines.map((l) => [l.chargeId, m(l.settle), l.action]) }, ctx.nowMs);
   await activeAccount(ctx, body.accountId);
@@ -463,7 +479,7 @@ export async function payoff(ctx: Ctx, loanId: string, body: { accountId: string
   }
   if (p.total <= 0n) throw unprocessable('NOTHING_TO_PAY', 'No hay nada que pagar');
   const plan: PayPlan = { loan: p.loan, amount: p.total, paidOn, allocations, remainder: 0n, proposed: false, issues: [], pendings: [] };
-  const w = await writePayment(ctx, plan, body.accountId, 'payoff', p.loan.direction === 'lent' ? 'Cancelación anticipada de préstamo recibido' : 'Cancelación anticipada de préstamo');
+  const w = await writePayment(ctx, plan, body.accountId, 'payoff', p.loan.direction === 'lent' ? 'Cancelación anticipada de préstamo recibido' : 'Cancelación anticipada de préstamo', body);
   await sql`update loan set status = 'closed', closed_reason = 'Pago anticipado' where owner_id = ${ctx.ownerId} and id = ${loanId}`.execute(ctx.trx);
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'loan.payoff', entityType: 'loan', entityId: loanId, changes: { paymentId: w.paymentId, total: m(p.total), mode: p.loan.early_payoff, voidedIds, prorated, extraIds } });
   return { paymentId: w.paymentId, operationId: w.operationId, loan: await getLedgerLoan(ctx, loanId) };
@@ -474,11 +490,7 @@ export async function payoff(ctx: Ctx, loanId: string, body: { accountId: string
 export interface LateFeeInput { mode: 'fixed' | 'percent'; amount?: string | null; ratePercent?: string | null }
 
 async function buildFees(ctx: Ctx, loanId: string, i: LateFeeInput) {
-  let loan = await loadLoan(ctx, loanId, true);
-  if (loan.engine !== 'ledger') throw unprocessable('LOAN_NOT_LEDGER', 'Este préstamo viene de una deuda de servicios');
-  if (loan.status !== 'open') throw unprocessable('LOAN_NOT_OPEN', 'El préstamo no está abierto');
-  await accrueOpen(ctx, loan);
-  loan = await loadLoan(ctx, loanId);
+  const loan = await openLedgerLoan(ctx, loanId);
   if (i.mode === 'fixed' && parseMoney(i.amount ?? '0') <= 0n) throw unprocessable('INTEREST_REQUIRED', 'Indica el importe fijo de la mora por período');
   if (i.mode === 'percent' && pctToBp(i.ratePercent ?? '0') <= 0) throw unprocessable('INTEREST_REQUIRED', 'Indica el porcentaje de mora por período');
   const existing = new Set((await rows<{ source_charge_id: string; period_no: number }>(ctx.trx, sql<{ source_charge_id: string; period_no: number }>`
@@ -521,11 +533,7 @@ export async function applyLateFees(ctx: Ctx, loanId: string, body: LateFeeInput
 // ───────────────────────── Capitalización (RN-L09) ─────────────────────────
 
 async function buildCapitalization(ctx: Ctx, loanId: string) {
-  let loan = await loadLoan(ctx, loanId, true);
-  if (loan.engine !== 'ledger') throw unprocessable('LOAN_NOT_LEDGER', 'Este préstamo viene de una deuda de servicios');
-  if (loan.status !== 'open') throw unprocessable('LOAN_NOT_OPEN', 'El préstamo no está abierto');
-  await accrueOpen(ctx, loan);
-  loan = await loadLoan(ctx, loanId);
+  const loan = await openLedgerLoan(ctx, loanId);
   const items = (await pendingItems(ctx, loanId)).filter((x) => x.row.concept === 'interest' && parseMoney(x.row.paid) === 0n && x.row.due_date !== null && x.row.due_date <= formatISO(ctx.today));
   const total = items.reduce((a, x) => a + x.pending, 0n);
   return { loan, items, total };

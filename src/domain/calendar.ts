@@ -1,6 +1,9 @@
 // Calendario de ciclos (04 §2, §4). Ciclo = [inicio, fin): inicio incluido, fin excluido.
 import { daysInMonth, diffDays, fromYMD, isLeap, toYMD, type LocalDate } from './localDate.js';
 
+/** Días antes de que empiece un ciclo en que ya aparece el cargo de cada participante, con vencimiento el día que empieza (D-96). */
+export const CHARGE_LEAD_DAYS = 4;
+
 export interface Interval {
   unit: 'day' | 'week' | 'month' | 'year';
   count: number; // ≥ 1

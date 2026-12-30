@@ -52,7 +52,7 @@ Todas tienen una **propuesta asumida**: si no respondes, se implementa esa propu
 | 2 | Si el tramo de incorporación calculado supera la cuota (ciclo de 31 días), ¿limitar a la cuota y avisar? | **Sí** | D-06 |
 | 3 | Reparto de céntimos al dividir un total entre partes: mayor resto, determinista. | **Sí** | D-04 |
 | 4 | Si el participante tiene un **anticipo/reserva** y se emite su próximo cargo, ¿se aplica solo (con "deshacer") o prefieres que te pregunte siempre? | Se aplica solo, con deshacer | D-09 |
-| 5 | Emisión de cargos: el del ciclo siguiente se emite **al empezar ese ciclo** (no antes), salvo que adelantes ciclos a mano. ¿Quieres emitirlo unos días antes? | Al empezar el ciclo | D-08 |
+| 5 | Emisión de cargos: el del ciclo siguiente se emite **al empezar ese ciclo** (no antes), salvo que adelantes ciclos a mano. ¿Quieres emitirlo unos días antes? | Al empezar el ciclo. **Cambiado el 29-dic-2026:** 4 días antes, con vencimiento al empezar | D-08, D-96 |
 | 6 | **Cuota sugerida** = precio anunciado entre plazas **ocupadas** (incluida la tuya). | **Sí** | D-07 |
 | 7 | El **límite de días para baja inmediata** (`L`) y los **días gratis** (`g`): ¿valor inicial? | `g = 0` y `L` sin definir (siempre termina el ciclo) hasta que los configures | 02 §2, RN-I07 |
 | 8 | Fechas de cobros y pagos: ¿se permiten **fechas pasadas** (sí) y **futuras** (no)? | Pasadas sí, futuras no | D-31 |

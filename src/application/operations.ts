@@ -8,7 +8,7 @@ import { DELETED_ACCOUNT_MARKER } from './accounts.js';
 import { impactOf } from './budgets.js';
 import { assertActiveCategory } from './categories.js';
 import { autoClassify, decisionsOf } from './classification.js';
-import { applyDeductions, reserveConflict, validateDeductions, type Deduction } from './goals.js';
+import { applyDeductions, decideReserve, type Deduction } from './goals.js';
 import type { Ctx } from './context.js';
 import { ts } from './context.js';
 
@@ -25,6 +25,8 @@ export interface CreateOperationInput {
   goalDeductions?: Deduction[];
   /** …o se acepta que lo reservado quede por encima del saldo. */
   acceptReserveShortfall?: boolean;
+  /** Acepta que la cuenta quede en negativo (D-94). */
+  acceptNegativeBalance?: boolean;
   /** Naturaleza del movimiento (por defecto ordinario). */
   concept?: 'ordinary' | 'loan_payment';
   /** Hora local HH:MM, opcional (comprobantes). */
@@ -77,7 +79,7 @@ export async function createOperation(ctx: Ctx, i: CreateOperationInput) {
   const from = await activeAccount(ctx, i.accountId);
   if (i.kind === 'income' && from.type === 'credit') throw unprocessable('VALIDATION_ERROR', 'Un ingreso no se registra en una tarjeta de crédito; usa una transferencia para pagarla');
   if (i.contactId) await requireOwned(ctx, 'contact', i.contactId);
-  if (i.categoryId) await assertActiveCategory(ctx, i.categoryId);
+  if (i.categoryId) await assertActiveCategory(ctx, i.categoryId, i.kind === 'transfer' ? undefined : i.kind);
 
   let entries: Array<{ accountId: string; amount: bigint }>;
   if (i.kind === 'transfer') {
@@ -90,18 +92,7 @@ export async function createOperation(ctx: Ctx, i: CreateOperationInput) {
     entries = [{ accountId: i.accountId, amount: i.kind === 'income' ? amount : -amount }];
   }
   // Un egreso que se come dinero reservado para una meta se decide ANTES de confirmar (RN-GO04).
-  let deductions: Deduction[] = [];
-  if (i.kind !== 'income') {
-    const reserved = await reserveConflict(ctx, i.accountId, amount);
-    if (reserved) {
-      if (i.goalDeductions && i.goalDeductions.length > 0) {
-        await validateDeductions(ctx, i.accountId, reserved.eaten, i.goalDeductions, reserved.goals);
-        deductions = i.goalDeductions;
-      } else if (!i.acceptReserveShortfall) {
-        throw unprocessable('GOAL_RESERVE_CONFLICT', 'Este gasto usa dinero reservado para una meta: elige de qué meta se descuenta o acepta el faltante', { accountId: i.accountId, eaten: formatMoney(reserved.eaten), goals: reserved.goals });
-      }
-    }
-  }
+  const deductions: Deduction[] = i.kind === 'income' ? [] : await decideReserve(ctx, i.accountId, amount, i);
   const id = await insertOperation(ctx, { kind: i.kind, date, time: i.time, concept: i.concept, description: i.description, contactId: i.contactId, categoryId: i.categoryId, source: i.source }, entries);
   if (deductions.length > 0) await applyDeductions(ctx, i.accountId, id, deductions);
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: `operation.${i.kind}`, entityType: 'financial_operation', entityId: id, changes: { amount: formatMoney(amount) } });
@@ -120,7 +111,7 @@ export async function operationLinks(ctx: Ctx, id: string) {
   const r = await one<{
     receipt_id: string | null; supplier_payment_id: string | null; refund_id: string | null;
     bank_loan_payment_id: string | null; loan_payment_id: string | null; loan_disbursement_id: string | null;
-    card_statement_payment_id: string | null; installment_plan_id: string | null;
+    card_statement_payment_id: string | null; installment_plan_id: string | null; receivable_payment_id: string | null; receivable_id: string | null;
   }>(ctx.trx, sql`
     select (select id from receipt where owner_id = ${ctx.ownerId} and operation_id = ${id} limit 1) as receipt_id,
            (select id from supplier_payment where owner_id = ${ctx.ownerId} and operation_id = ${id} limit 1) as supplier_payment_id,
@@ -129,7 +120,9 @@ export async function operationLinks(ctx: Ctx, id: string) {
            (select id from loan_payment where owner_id = ${ctx.ownerId} and operation_id = ${id} limit 1) as loan_payment_id,
            (select id from loan where owner_id = ${ctx.ownerId} and disbursement_operation_id = ${id} limit 1) as loan_disbursement_id,
            (select id from card_statement_payment where owner_id = ${ctx.ownerId} and operation_id = ${id} and status = 'active' limit 1) as card_statement_payment_id,
-           (select id from card_installment_plan where owner_id = ${ctx.ownerId} and operation_id = ${id} and status = 'active' limit 1) as installment_plan_id`);
+           (select id from card_installment_plan where owner_id = ${ctx.ownerId} and operation_id = ${id} and status = 'active' limit 1) as installment_plan_id,
+           (select id from receivable_payment where owner_id = ${ctx.ownerId} and operation_id = ${id} limit 1) as receivable_payment_id,
+           (select receivable_id from receivable_payment where owner_id = ${ctx.ownerId} and operation_id = ${id} limit 1) as receivable_id`);
   return {
     receiptId: r?.receipt_id ?? null,
     supplierPaymentId: r?.supplier_payment_id ?? null,
@@ -139,11 +132,14 @@ export async function operationLinks(ctx: Ctx, id: string) {
     loanDisbursementId: r?.loan_disbursement_id ?? null,
     cardStatementPaymentId: r?.card_statement_payment_id ?? null,
     installmentPlanId: r?.installment_plan_id ?? null,
+    receivablePaymentId: r?.receivable_payment_id ?? null,
+    /** Cuenta por cobrar a la que pertenece el cobro: desde allí se revierte. */
+    receivableId: r?.receivable_id ?? null,
   };
 }
 
 export const hasOperationLink = (l: Awaited<ReturnType<typeof operationLinks>>) =>
-  !!(l.receiptId || l.supplierPaymentId || l.refundId || l.bankLoanPaymentId || l.loanPaymentId || l.loanDisbursementId || l.cardStatementPaymentId || l.installmentPlanId);
+  !!(l.receiptId || l.supplierPaymentId || l.refundId || l.bankLoanPaymentId || l.loanPaymentId || l.loanDisbursementId || l.cardStatementPaymentId || l.installmentPlanId || l.receivablePaymentId);
 
 export async function getOperation(ctx: Ctx, id: string) {
   const op = await one<{ id: string; kind: string; occurred_on: string; description: string; status: string; reversal_of_id: string | null; reason: string | null; version: number; created_at: unknown; contact_id: string | null; category_id: string | null; category_name: string | null; concept: string; occurred_time: string | null }>(
@@ -169,18 +165,21 @@ export async function getOperation(ctx: Ctx, id: string) {
  * Usado por la ruta pública (que rechaza operaciones ligadas a otros registros) y por los flujos que revierten sus propios registros.
  */
 export async function reverseOperationCore(ctx: Ctx, id: string, reason: string, date?: string, opts: { allowLinked?: boolean } = {}) {
-  const op = await one<{ id: string; kind: string; status: string; description: string }>(ctx.trx, sql<{ id: string; kind: string; status: string; description: string }>`
-    select id, kind, status, description from financial_operation where owner_id = ${ctx.ownerId} and id = ${id} for update`);
+  const op = await one<{ id: string; kind: string; status: string; description: string; occurred_on: string }>(ctx.trx, sql<{ id: string; kind: string; status: string; description: string; occurred_on: string }>`
+    select id, kind, status, description, occurred_on from financial_operation where owner_id = ${ctx.ownerId} and id = ${id} for update`);
   if (!op) throw notFound('Operation');
   if (op.status === 'reversed' || op.kind === 'reversal') throw unprocessable('ALREADY_REVERSED', 'The operation is already reversed or is itself a reversal');
 
   if (!opts.allowLinked) {
     const links = await operationLinks(ctx, id);
-    if (hasOperationLink(links)) throw unprocessable('OPERATION_LINKED', 'This operation backs a receipt, refund, loan, card or supplier payment: reverse that record instead');
+    if (hasOperationLink(links)) throw unprocessable('OPERATION_LINKED', 'Este movimiento respalda un cobro, una devolución, un préstamo, una tarjeta o un pago a proveedor: reviértelo desde ese registro', { links });
   }
 
   const es = await rows<{ account_id: string; amount: string }>(ctx.trx, sql`select account_id, amount from account_entry where owner_id = ${ctx.ownerId} and operation_id = ${id}`);
-  const d = resolveDate(ctx, date);
+  // Nada se anula antes de que ocurra (D-97). Sin fecha: hoy, salvo que el original sea de «mañana» por un cambio de zona horaria.
+  const original = parseISO(op.occurred_on);
+  const d = date ? resolveDate(ctx, date) : Math.max(ctx.today, original);
+  if (d < original) throw unprocessable('REVERSAL_BEFORE_ORIGINAL', 'La reversión no puede tener una fecha anterior a la del movimiento original', { occurredOn: op.occurred_on });
   const revDesc = op.description.trim() ? `Reversión: ${op.description.trim()}` : 'Reversión de movimiento';
   const rev = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
     insert into financial_operation (owner_id, kind, occurred_on, description, reversal_of_id, reason, created_by)
@@ -195,7 +194,13 @@ export async function reverseOperationCore(ctx: Ctx, id: string, reason: string,
     select goal_id, account_id, amount, kind from goal_contribution
     where owner_id = ${ctx.ownerId} and operation_id = ${id} and kind in ('transfer', 'spend')`);
   for (const gc of goalContribs) {
-    const amt = parseMoney(gc.amount, { allowNegative: true });
+    let amt = parseMoney(gc.amount, { allowNegative: true });
+    if (amt > 0n) {
+      // Si parte de lo transferido ya se liberó de la meta, solo se retira lo que queda: una reserva nunca baja de cero.
+      const have = parseMoney((await one<{ r: string }>(ctx.trx, sql<{ r: string }>`
+        select coalesce(sum(amount), 0.00) as r from goal_contribution where owner_id = ${ctx.ownerId} and goal_id = ${gc.goal_id} and account_id = ${gc.account_id}`))!.r, { allowNegative: true });
+      if (have < amt) amt = have > 0n ? have : 0n;
+    }
     if (amt === 0n) continue;
     const compKind = amt > 0n ? 'release' : 'reserve';
     await sql`

@@ -194,20 +194,71 @@ export async function overview(ctx: Ctx) {
 
 export interface Deduction { goalId: string; amount: string }
 
+/** Qué decidió el usuario ante una salida de dinero: qué hacer con lo reservado (RN-GO04) y si acepta dejar la cuenta en negativo (D-94). */
+export interface ReserveDecision { goalDeductions?: Deduction[]; acceptReserveShortfall?: boolean; acceptNegativeBalance?: boolean }
+
+export interface NegativeBalance { accountId: string; accountName: string; balance: string; balanceAfter: string }
+
+export interface ReserveConflict { eaten: bigint; goals: Array<{ goalId: string; name: string; reserved: string }> }
+
 /**
  * ¿Este egreso se come dinero reservado? Si sí, hay que decidir ANTES de confirmar: descontar de qué meta(s) o aceptar el faltante.
  * Devuelve cuánto reservado se usaría y las metas con dinero apartado en esa cuenta.
+ * `adjust` simula un estado distinto del guardado (al corregir una operación: cómo quedaría todo tras deshacer la original).
  */
-export async function reserveConflict(ctx: Ctx, accountId: string, outflow: bigint) {
-  const reserved = await reservedOn(ctx, accountId);
+export async function reserveConflict(ctx: Ctx, accountId: string, outflow: bigint, adjust?: { balance: bigint; reserved: Map<string, bigint> }): Promise<ReserveConflict | null> {
+  const perGoal = (await rows<{ goal_id: string; name: string; reserved: string }>(ctx.trx, sql`
+    select c.goal_id, g.name, sum(c.amount) as reserved from goal_contribution c join goal g on g.id = c.goal_id and g.owner_id = c.owner_id
+    where c.owner_id = ${ctx.ownerId} and c.account_id = ${accountId} and g.status = 'active' group by c.goal_id, g.name order by g.name`))
+    .map((g) => ({ goalId: g.goal_id, name: g.name, amount: parseMoney(g.reserved, { allowNegative: true }) + (adjust?.reserved.get(g.goal_id) ?? 0n) }));
+  const reserved = perGoal.reduce((a, g) => a + g.amount, 0n);
   if (reserved <= 0n) return null;
-  const free = (await balanceOf(ctx, accountId)) - reserved;
+  const free = (await balanceOf(ctx, accountId)) + (adjust?.balance ?? 0n) - reserved;
   const eaten = outflow - (free > 0n ? free : 0n);
   if (eaten <= 0n) return null;
-  const goals = await rows<{ goal_id: string; name: string; reserved: string }>(ctx.trx, sql`
+  return { eaten: eaten > reserved ? reserved : eaten, goals: perGoal.filter((g) => g.amount > 0n).map((g) => ({ goalId: g.goalId, name: g.name, reserved: m(g.amount) })) };
+}
+
+/** ¿Esta salida deja la cuenta en negativo (o más en negativo)? En una tarjeta de crédito el negativo es deuda normal y no se avisa. */
+export async function negativeAfter(ctx: Ctx, accountId: string, outflow: bigint): Promise<NegativeBalance | null> {
+  const a = await one<{ name: string; type: string }>(ctx.trx, sql<{ name: string; type: string }>`select name, type from account where owner_id = ${ctx.ownerId} and id = ${accountId}`);
+  if (!a || a.type === 'credit' || outflow <= 0n) return null;
+  const balance = await balanceOf(ctx, accountId);
+  const after = balance - outflow;
+  return after < 0n ? { accountId, accountName: a.name, balance: m(balance), balanceAfter: m(after) } : null;
+}
+
+export const negativeBalanceError = (n: NegativeBalance) =>
+  unprocessable('NEGATIVE_BALANCE', 'La cuenta no tiene saldo suficiente y quedaría en negativo: confirma si quieres registrarlo igual', { ...n });
+
+/** `negativeBalance` viaja también aquí para que la app pueda preguntar las dos cosas de una sola vez. */
+export const reserveConflictError = (accountId: string, c: ReserveConflict, negativeBalance: NegativeBalance | null = null) =>
+  unprocessable('GOAL_RESERVE_CONFLICT', 'Este gasto usa dinero reservado para una meta: elige de qué meta se descuenta o acepta el faltante', { accountId, eaten: m(c.eaten), goals: c.goals, negativeBalance });
+
+/**
+ * RN-GO04 para CUALQUIER salida de dinero (gastos, transferencias, proveedores, préstamos, devoluciones): si usa lo reservado, exige
+ * la decisión antes de confirmar; y si la cuenta quedaría en negativo, exige aceptarlo (D-94). Devuelve lo que hay que descontar con `applyDeductions` una vez creada la operación.
+ */
+export async function decideReserve(ctx: Ctx, accountId: string, outflow: bigint, d: ReserveDecision): Promise<Deduction[]> {
+  const conflictNow = await reserveConflict(ctx, accountId, outflow);
+  const negative = d.acceptNegativeBalance ? null : await negativeAfter(ctx, accountId, outflow);
+  let deductions: Deduction[] = [];
+  if (conflictNow) {
+    if (d.goalDeductions && d.goalDeductions.length > 0) {
+      await validateDeductions(ctx, accountId, conflictNow.eaten, d.goalDeductions, conflictNow.goals);
+      deductions = d.goalDeductions;
+    } else if (!d.acceptReserveShortfall) throw reserveConflictError(accountId, conflictNow, negative);
+  }
+  if (negative) throw negativeBalanceError(negative);
+  return deductions;
+}
+
+/** Metas con dinero apartado en una cuenta (por defecto, solo las activas). */
+export async function goalsReservedOn(ctx: Ctx, accountId: string, status: 'active' | 'archived' = 'active') {
+  return (await rows<{ goal_id: string; name: string; reserved: string }>(ctx.trx, sql`
     select c.goal_id, g.name, sum(c.amount) as reserved from goal_contribution c join goal g on g.id = c.goal_id and g.owner_id = c.owner_id
-    where c.owner_id = ${ctx.ownerId} and c.account_id = ${accountId} and g.status = 'active' group by c.goal_id, g.name having sum(c.amount) > 0 order by g.name`);
-  return { eaten: eaten > reserved ? reserved : eaten, goals: goals.map((g) => ({ goalId: g.goal_id, name: g.name, reserved: m(g.reserved) })) };
+    where c.owner_id = ${ctx.ownerId} and c.account_id = ${accountId} and g.status = ${status} group by c.goal_id, g.name having sum(c.amount) > 0 order by g.name`))
+    .map((g) => ({ goalId: g.goal_id, name: g.name, reserved: m(g.reserved) }));
 }
 
 /** Descuenta de las metas elegidas lo que el gasto usó de lo reservado. Se llama con la operación ya creada. */

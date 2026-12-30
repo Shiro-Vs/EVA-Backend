@@ -8,7 +8,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Fastify](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Supabase-4169E1?logo=postgresql&logoColor=white)
-![Tests](https://img.shields.io/badge/pruebas-523-2EA44F)
+![Tests](https://img.shields.io/badge/pruebas-582-2EA44F)
 ![Estado](https://img.shields.io/badge/estado-en%20producci%C3%B3n-0369B2)
 
 [Documentación](docs/README.md) · [Mapa interactivo](docs/mapa-eva.html) · [Pendientes](docs/PENDIENTES.md) · [Contrato OpenAPI](openapi.json)
@@ -27,9 +27,9 @@ EVA ayuda a repartir **suscripciones compartidas** (Netflix, Spotify…) y a lle
 |---|---|
 | **Producción** | `https://api.eva-app.lat` en Render · salud en `/healthz` |
 | **Datos** | Supabase (PostgreSQL, Auth y Storage) |
-| **Contrato** | 239 operaciones bajo `/v1`, descritas en [`openapi.json`](openapi.json) |
+| **Contrato** | 240 operaciones bajo `/v1`, descritas en [`openapi.json`](openapi.json) |
 | **Esquema** | 28 migraciones SQL numeradas e inmutables (auto-aplicadas al arrancar) |
-| **Pruebas** | 523 en 49 archivos contra PostgreSQL real, sin simular la base |
+| **Pruebas** | 582 en 52 archivos contra PostgreSQL real, sin simular la base |
 
 ## Arquitectura
 

@@ -44,7 +44,7 @@ El PostgreSQL local es solo del proyecto: `.pgdata` está ignorado por git y no 
 | --- | --- |
 | `npm run dev` | API con recarga automática (`tsx watch`) |
 | `npm run typecheck` | Comprueba los tipos |
-| `npx vitest run` | Toda la suite (523 pruebas en 49 archivos, ≈ 1–2 min). Necesita la base local encendida |
+| `npx vitest run` | Toda la suite (582 pruebas en 52 archivos, ≈ 1–2 min). Necesita la base local encendida |
 | `npx vitest run test/api/capture.test.ts` | Un archivo de pruebas |
 | `npm run openapi` | Regenera `openapi.json` (una prueba falla si está desactualizado) |
 | `npm run db:status` · `db:start` · `db:stop` | Gestionan el clúster local |

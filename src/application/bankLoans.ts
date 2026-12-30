@@ -293,7 +293,7 @@ export async function applyChange(ctx: Ctx, loanId: string, i: ChangeInput & { p
 export interface PaymentInput {
   accountId: string; amount: string; paidOn?: string; installmentNumber?: number; note?: string; documentId?: string;
   principal?: string | null; interest?: string | null; insurance?: string | null; fees?: string | null;
-  goalDeductions?: Deduction[]; acceptReserveShortfall?: boolean;
+  goalDeductions?: Deduction[]; acceptReserveShortfall?: boolean; acceptNegativeBalance?: boolean;
 }
 
 async function paymentPlan(ctx: Ctx, loanId: string, i: PaymentInput) {
@@ -324,8 +324,8 @@ export async function previewPayment(ctx: Ctx, loanId: string, i: PaymentInput) 
   const p = await paymentPlan(ctx, loanId, i);
   const bal = await one<{ b: string }>(ctx.trx, sql<{ b: string }>`select coalesce(sum(amount),0) as b from account_entry where owner_id = ${ctx.ownerId} and account_id = ${i.accountId}`);
   const b = parseMoney(bal!.b, { allowNegative: true });
-  const { goalDeductions: _g, acceptReserveShortfall: _a, ...norm } = i;
-  void _g; void _a;
+  const { goalDeductions: _g, acceptReserveShortfall: _a, acceptNegativeBalance: _n, ...norm } = i;
+  void _g; void _a; void _n;
   const token = makePreviewToken(ctx.previewSecret, { scope: 'bankloan.payment', ownerId: ctx.ownerId, inputs: { loanId, i: norm }, state: { v: p.loan.version, inst: p.inst ? `${p.inst.id}:${p.inst.paid_amount}:${p.inst.status}` : null } }, ctx.nowMs);
   return {
     amount: m(p.amount), paidOn: p.paidOn, account: { id: i.accountId, before: m(b), after: m(b - p.amount) },
@@ -336,13 +336,13 @@ export async function previewPayment(ctx: Ctx, loanId: string, i: PaymentInput) 
 }
 
 export async function createPayment(ctx: Ctx, loanId: string, i: PaymentInput & { previewToken: string }) {
-  const { previewToken, goalDeductions, acceptReserveShortfall, ...norm } = i;
+  const { previewToken, goalDeductions, acceptReserveShortfall, acceptNegativeBalance, ...norm } = i;
   const p = await paymentPlan(ctx, loanId, i);
   checkPreviewToken(ctx.previewSecret, previewToken, { scope: 'bankloan.payment', ownerId: ctx.ownerId, inputs: { loanId, i: norm }, state: { v: p.loan.version, inst: p.inst ? `${p.inst.id}:${p.inst.paid_amount}:${p.inst.status}` : null } }, ctx.nowMs);
   const op = await createOperation(ctx, {
     kind: 'expense', accountId: i.accountId, amount: m(p.amount), date: p.paidOn, concept: 'loan_payment',
     description: p.inst ? `Cuota ${p.inst.no} · ${p.loan.name}` : `Pago · ${p.loan.name}`,
-    ...(goalDeductions ? { goalDeductions } : {}), ...(acceptReserveShortfall ? { acceptReserveShortfall: true } : {}),
+    ...(goalDeductions ? { goalDeductions } : {}), ...(acceptReserveShortfall ? { acceptReserveShortfall: true } : {}), ...(acceptNegativeBalance ? { acceptNegativeBalance: true } : {}),
   });
   const pay = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
     insert into bank_loan_payment (owner_id, loan_id, installment_id, operation_id, amount, paid_on, principal, interest, insurance, fees, note)

@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import { paymentStatus } from '../domain/allocation.js';
+import { CHARGE_LEAD_DAYS } from '../domain/calendar.js';
 import { formatISO, parseISO } from '../domain/localDate.js';
 import { formatMoney, parseMoney } from '../domain/money.js';
 import { audit } from '../infra/audit.js';
@@ -58,14 +59,25 @@ export async function applyReservations(ctx: Ctx, obligationId: string, contactI
   }
 }
 
+/** Lo que se reserva «para el próximo cargo» va al cargo del próximo ciclo si ya apareció (D-96); si no, espera a que se emita. */
+export async function applyReservationsToUpcoming(ctx: Ctx, contactId: string, subscriptionId: string) {
+  const next = await rows<{ obligation_id: string }>(ctx.trx, sql<{ obligation_id: string }>`
+    select b.obligation_id from v_obligation_balance b
+    join member_charge mc on mc.obligation_id = b.obligation_id and mc.status = 'issued'
+    join billing_cycle c on c.id = mc.cycle_id and c.owner_id = mc.owner_id
+    where b.owner_id = ${ctx.ownerId} and mc.contact_id = ${contactId} and c.subscription_id = ${subscriptionId}
+      and c.start_date > ${formatISO(ctx.today)}::date and b.pending_amount > 0 order by c.start_date, b.obligation_id`);
+  for (const n of next) await applyReservations(ctx, n.obligation_id, contactId, subscriptionId);
+}
+
 /**
- * Emite los cargos ordinarios que faltan: ciclos ya iniciados (o marcados por adelantado) × plazas de terceros (RN-CH01, D-08).
+ * Emite los cargos ordinarios que faltan: ciclos ya iniciados, a punto de empezar (D-96) o marcados por adelantado × plazas de terceros (RN-CH01, D-08).
  * Idempotente. El cargo del ciclo en que ingresa una plaza lo crea el alta (con prorrateo), no esta función.
  */
 export async function emitCharges(ctx: Ctx, subscriptionId: string): Promise<number> {
   const sub = await one<{ status: string }>(ctx.trx, sql<{ status: string }>`select status from subscription where owner_id = ${ctx.ownerId} and id = ${subscriptionId}`);
   if (!sub || sub.status !== 'active') return 0;
-  const today = formatISO(ctx.today);
+  const until = formatISO(ctx.today + CHARGE_LEAD_DAYS);
   const todo = await rows<{ seat_id: string; contact_id: string; cycle_id: string; start_date: string; end_date: string; quota: string }>(ctx.trx, sql`
     select s.id as seat_id, m.contact_id, c.id as cycle_id, c.start_date, c.end_date, st.quota
     from billing_cycle c
@@ -74,7 +86,7 @@ export async function emitCharges(ctx: Ctx, subscriptionId: string): Promise<num
     join seat_terms st on st.seat_id = s.id and st.owner_id = s.owner_id
          and st.valid_from <= c.start_date and (st.valid_to is null or st.valid_to > c.start_date)
     where c.owner_id = ${ctx.ownerId} and c.subscription_id = ${subscriptionId}
-      and (c.start_date <= ${today}::date or c.emit_charges)
+      and (c.start_date <= ${until}::date or c.emit_charges)
       and s.start_date <= c.start_date
       and (s.end_date is null or s.end_date > c.start_date)
       and not exists (select 1 from member_charge mc where mc.seat_id = s.id and mc.cycle_id = c.id)

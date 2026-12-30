@@ -24,7 +24,6 @@ const schema = z
     // Modelo del análisis y chat; si se omite se usa GEMINI_MODEL.
     GEMINI_ANALYSIS_MODEL: z.string().optional(),
     STORAGE_DIR: z.string().default('.storage'),
-    INBOUND_SECRET: z.string().min(16).optional(),
     INBOX_DOMAIN: z.string().default('eva.local'),
     CAPTURE_DAILY_LIMIT: z.coerce.number().int().min(1).default(30),
     // Respaldos: clave opcional AES-256 (64 caracteres hex) y secreto del trabajo programado diario.

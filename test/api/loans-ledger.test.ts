@@ -236,7 +236,7 @@ describe('Préstamo sin fecha: interés mensual al consultar, capitalización y 
     expect(pv.status, JSON.stringify(pv.body)).toBe(200);
     expect(pv.body.total).toBe('1065.00'); // 1 000 + 50 del período cumplido + 50 × 9 / 30 = 15.00 del período en curso
     expect(pv.body.lines.map((l: any) => [l.concept, l.settle, l.action]).sort()).toEqual([['interest', '15.00', 'accrued_now'], ['interest', '50.00', 'full'], ['principal', '1000.00', 'full']]);
-    const done = await api.post(w.u.token, `/loans/${r.body.id}/payoff`, { accountId: w.bcp.id, previewToken: pv.body.previewToken });
+    const done = await api.post(w.u.token, `/loans/${r.body.id}/payoff`, { accountId: w.bcp.id, previewToken: pv.body.previewToken, acceptNegativeBalance: true });
     expect(done.status, JSON.stringify(done.body)).toBe(201);
     expect(done.body.loan).toMatchObject({ status: 'closed', pending: '0.00' });
     expect(done.body.loan.totals.interestPaid).toBe('65.00');

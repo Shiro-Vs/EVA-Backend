@@ -84,7 +84,7 @@ const tplView = (t: TplRow, ctx: Ctx) => {
 
 async function validate(ctx: Ctx, i: Partial<TemplateInput>) {
   if (i.accountId) { const a = await activeAccount(ctx, i.accountId); if (a.type === 'credit' && i.kind === 'income') throw unprocessable('VALIDATION_ERROR', 'Un ingreso no se registra en una tarjeta de crédito'); }
-  if (i.categoryId) await assertActiveCategory(ctx, i.categoryId);
+  if (i.categoryId) await assertActiveCategory(ctx, i.categoryId, i.kind);
   if (i.contactId) await requireOwned(ctx, 'contact', i.contactId);
   if (i.amount && parseMoney(i.amount) <= 0n) throw unprocessable('VALIDATION_ERROR', 'El importe debe ser positivo');
   if (i.endDate && i.startDate && i.endDate < i.startDate) throw unprocessable('RECURRING_DATES', 'La fecha final no puede ser anterior al inicio');
@@ -214,7 +214,7 @@ async function loadOcc(ctx: Ctx, id: string) {
   return o;
 }
 
-export interface ConfirmInput { amount?: string; accountId?: string; date?: string; description?: string; categoryId?: string | null; goalDeductions?: Deduction[]; acceptReserveShortfall?: boolean }
+export interface ConfirmInput { amount?: string; accountId?: string; date?: string; description?: string; categoryId?: string | null; goalDeductions?: Deduction[]; acceptReserveShortfall?: boolean; acceptNegativeBalance?: boolean }
 
 /** Confirmar registra el movimiento real (con los datos esperados o los que el usuario corrija). Solo entonces cambia una cuenta. */
 export async function confirmOccurrence(ctx: Ctx, id: string, i: ConfirmInput) {
@@ -224,7 +224,7 @@ export async function confirmOccurrence(ctx: Ctx, id: string, i: ConfirmInput) {
   const op = await createOperation(ctx, {
     kind: o.kind as 'income' | 'expense', accountId: i.accountId ?? o.account_id, amount: i.amount ?? m(o.amount), date,
     description: i.description ?? (o.description || o.tname), categoryId: i.categoryId === undefined ? o.category_id : i.categoryId, contactId: o.contact_id,
-    goalDeductions: i.goalDeductions, acceptReserveShortfall: i.acceptReserveShortfall,
+    goalDeductions: i.goalDeductions, acceptReserveShortfall: i.acceptReserveShortfall, acceptNegativeBalance: i.acceptNegativeBalance,
   });
   await sql`update expected_occurrence set status = 'confirmed', operation_id = ${op.id}, decided_at = now() where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'recurring.confirm', entityType: 'expected_occurrence', entityId: id, changes: { operationId: op.id, amount: i.amount ?? m(o.amount) } });

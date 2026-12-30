@@ -148,6 +148,11 @@
                       }
                     ]
                   },
+                  "timezone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
                   "avatarDataUrl": {
                     "anyOf": [
                       {
@@ -476,7 +481,7 @@
                     "properties": {
                       "amount": {
                         "type": "string",
-                        "pattern": "^-?\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^-?0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       "date": {
                         "type": "string",
@@ -1068,7 +1073,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "date": {
                     "type": "string",
@@ -1119,7 +1124,7 @@
                         },
                         "amount": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -1130,6 +1135,9 @@
                     }
                   },
                   "acceptReserveShortfall": {
+                    "type": "boolean"
+                  },
+                  "acceptNegativeBalance": {
                     "type": "boolean"
                   }
                 },
@@ -2239,7 +2247,7 @@
                   },
                   "announcedPrice": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "interval": {
                     "type": "object",
@@ -2437,7 +2445,7 @@
                   },
                   "announcedPrice": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "interval": {
                     "type": "object",
@@ -3342,7 +3350,7 @@
                   },
                   "quota": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "freeDaysThreshold": {
                     "anyOf": [
@@ -3460,7 +3468,7 @@
                   },
                   "quota": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "freeDaysThreshold": {
                     "anyOf": [
@@ -4022,7 +4030,7 @@
                 "properties": {
                   "newQuota": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "effectiveFrom": {
                     "type": "string",
@@ -4131,7 +4139,7 @@
                 "properties": {
                   "newQuota": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "effectiveFrom": {
                     "type": "string",
@@ -4964,7 +4972,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "reason": {
                     "type": "string",
@@ -5071,6 +5079,35 @@
                   "note": {
                     "type": "string",
                     "maxLength": 200
+                  },
+                  "goalDeductions": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "goalId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "amount": {
+                          "type": "string",
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
+                        }
+                      },
+                      "required": [
+                        "goalId",
+                        "amount"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "acceptReserveShortfall": {
+                    "type": "boolean"
+                  },
+                  "acceptNegativeBalance": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -5410,7 +5447,7 @@
                   },
                   "principal": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "openedOn": {
                     "type": "string",
@@ -5443,7 +5480,7 @@
                         "anyOf": [
                           {
                             "type": "string",
-                            "pattern": "^\\d+(\\.\\d{1,2})?$"
+                            "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                           },
                           {
                             "type": "null"
@@ -5528,6 +5565,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "goalDeductions": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "goalId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "amount": {
+                          "type": "string",
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
+                        }
+                      },
+                      "required": [
+                        "goalId",
+                        "amount"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "acceptReserveShortfall": {
+                    "type": "boolean"
+                  },
+                  "acceptNegativeBalance": {
+                    "type": "boolean"
                   },
                   "previewToken": {
                     "type": "string",
@@ -6097,7 +6163,7 @@
                 "properties": {
                   "newPrice": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "effectiveFrom": {
                     "type": "string",
@@ -6128,7 +6194,7 @@
                         },
                         "quota": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -6229,7 +6295,7 @@
                 "properties": {
                   "newPrice": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "effectiveFrom": {
                     "type": "string",
@@ -6260,7 +6326,7 @@
                         },
                         "quota": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -6355,7 +6421,7 @@
                 "properties": {
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "accountId": {
                     "type": "string",
@@ -6456,7 +6522,7 @@
                 "properties": {
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "accountId": {
                     "type": "string",
@@ -6471,6 +6537,35 @@
                   "date": {
                     "type": "string",
                     "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "goalDeductions": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "goalId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "amount": {
+                          "type": "string",
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
+                        }
+                      },
+                      "required": [
+                        "goalId",
+                        "amount"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "acceptReserveShortfall": {
+                    "type": "boolean"
+                  },
+                  "acceptNegativeBalance": {
+                    "type": "boolean"
                   },
                   "reason": {
                     "type": "string",
@@ -6708,7 +6803,7 @@
                 "properties": {
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "accountId": {
                     "type": "string",
@@ -6732,7 +6827,7 @@
                         },
                         "amount": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -6848,7 +6943,7 @@
                 "properties": {
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "accountId": {
                     "type": "string",
@@ -6872,7 +6967,7 @@
                         },
                         "amount": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -7145,7 +7240,7 @@
                 "properties": {
                   "realBalance": {
                     "type": "string",
-                    "pattern": "^-?\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^-?0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "asOf": {
                     "type": "string",
@@ -7239,7 +7334,7 @@
                 "properties": {
                   "realBalance": {
                     "type": "string",
-                    "pattern": "^-?\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^-?0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "asOf": {
                     "type": "string",
@@ -7444,7 +7539,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "categoryId": {
                     "anyOf": [
@@ -7671,7 +7766,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "categoryId": {
                     "anyOf": [
@@ -8110,7 +8205,7 @@
                 "properties": {
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "accountId": {
                     "type": "string",
@@ -8150,7 +8245,7 @@
                         },
                         "amount": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -8161,6 +8256,9 @@
                     }
                   },
                   "acceptReserveShortfall": {
+                    "type": "boolean"
+                  },
+                  "acceptNegativeBalance": {
                     "type": "boolean"
                   }
                 },
@@ -9232,7 +9330,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -9482,7 +9580,7 @@
                         },
                         "amount": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -9493,6 +9591,9 @@
                     }
                   },
                   "acceptReserveShortfall": {
+                    "type": "boolean"
+                  },
+                  "acceptNegativeBalance": {
                     "type": "boolean"
                   }
                 },
@@ -11676,7 +11777,7 @@
                           "anyOf": [
                             {
                               "type": "string",
-                              "pattern": "^\\d+(\\.\\d{1,2})?$"
+                              "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                             },
                             {
                               "type": "null"
@@ -11687,7 +11788,7 @@
                           "anyOf": [
                             {
                               "type": "string",
-                              "pattern": "^\\d+(\\.\\d{1,2})?$"
+                              "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                             },
                             {
                               "type": "null"
@@ -11698,7 +11799,7 @@
                           "anyOf": [
                             {
                               "type": "string",
-                              "pattern": "^\\d+(\\.\\d{1,2})?$"
+                              "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                             },
                             {
                               "type": "null"
@@ -11709,7 +11810,7 @@
                           "anyOf": [
                             {
                               "type": "string",
-                              "pattern": "^\\d+(\\.\\d{1,2})?$"
+                              "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                             },
                             {
                               "type": "null"
@@ -11718,7 +11819,7 @@
                         },
                         "total": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -11890,7 +11991,7 @@
                           "anyOf": [
                             {
                               "type": "string",
-                              "pattern": "^\\d+(\\.\\d{1,2})?$"
+                              "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                             },
                             {
                               "type": "null"
@@ -11901,7 +12002,7 @@
                           "anyOf": [
                             {
                               "type": "string",
-                              "pattern": "^\\d+(\\.\\d{1,2})?$"
+                              "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                             },
                             {
                               "type": "null"
@@ -11912,7 +12013,7 @@
                           "anyOf": [
                             {
                               "type": "string",
-                              "pattern": "^\\d+(\\.\\d{1,2})?$"
+                              "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                             },
                             {
                               "type": "null"
@@ -11923,7 +12024,7 @@
                           "anyOf": [
                             {
                               "type": "string",
-                              "pattern": "^\\d+(\\.\\d{1,2})?$"
+                              "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                             },
                             {
                               "type": "null"
@@ -11932,7 +12033,7 @@
                         },
                         "total": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -12032,7 +12133,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "paidOn": {
                     "type": "string",
@@ -12056,7 +12157,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -12067,7 +12168,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -12078,7 +12179,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -12089,7 +12190,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -12190,7 +12291,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "paidOn": {
                     "type": "string",
@@ -12214,7 +12315,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -12225,7 +12326,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -12236,7 +12337,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -12247,7 +12348,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -12271,7 +12372,7 @@
                         },
                         "amount": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -12282,6 +12383,9 @@
                     }
                   },
                   "acceptReserveShortfall": {
+                    "type": "boolean"
+                  },
+                  "acceptNegativeBalance": {
                     "type": "boolean"
                   }
                 },
@@ -14541,7 +14645,7 @@
                   },
                   "targetAmount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "targetDate": {
                     "anyOf": [
@@ -14785,7 +14889,7 @@
                   },
                   "targetAmount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "targetDate": {
                     "anyOf": [
@@ -15098,7 +15202,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "note": {
                     "type": "string",
@@ -15198,7 +15302,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "note": {
                     "type": "string",
@@ -15438,7 +15542,7 @@
                   },
                   "limit": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "thresholds": {
                     "maxItems": 6,
@@ -15456,7 +15560,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -15627,7 +15731,7 @@
                   },
                   "limit": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "thresholds": {
                     "maxItems": 6,
@@ -15645,7 +15749,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -15989,7 +16093,7 @@
                   },
                   "principal": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "openedOn": {
                     "type": "string",
@@ -16022,7 +16126,7 @@
                         "anyOf": [
                           {
                             "type": "string",
-                            "pattern": "^\\d+(\\.\\d{1,2})?$"
+                            "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                           },
                           {
                             "type": "null"
@@ -16188,7 +16292,7 @@
                 "properties": {
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "accountId": {
                     "type": "string",
@@ -16212,7 +16316,7 @@
                         },
                         "amount": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -16315,7 +16419,7 @@
                 "properties": {
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "accountId": {
                     "type": "string",
@@ -16339,7 +16443,7 @@
                         },
                         "amount": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -16352,6 +16456,35 @@
                   "onRemainder": {
                     "type": "string",
                     "const": "keep"
+                  },
+                  "goalDeductions": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "goalId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "amount": {
+                          "type": "string",
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
+                        }
+                      },
+                      "required": [
+                        "goalId",
+                        "amount"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "acceptReserveShortfall": {
+                    "type": "boolean"
+                  },
+                  "acceptNegativeBalance": {
+                    "type": "boolean"
                   },
                   "previewToken": {
                     "type": "string",
@@ -16629,6 +16762,35 @@
                     "type": "string",
                     "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
                   },
+                  "goalDeductions": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "goalId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "amount": {
+                          "type": "string",
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
+                        }
+                      },
+                      "required": [
+                        "goalId",
+                        "amount"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "acceptReserveShortfall": {
+                    "type": "boolean"
+                  },
+                  "acceptNegativeBalance": {
+                    "type": "boolean"
+                  },
                   "previewToken": {
                     "type": "string",
                     "minLength": 10
@@ -16720,7 +16882,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -16835,7 +16997,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -17240,7 +17402,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "categoryId": {
                     "anyOf": [
@@ -17538,7 +17700,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "paidOn": {
                     "type": "string",
@@ -17862,7 +18024,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -18033,17 +18195,17 @@
                   },
                   "periodTotal": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "minimumPayment": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "totalBalance": {
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -18441,7 +18603,7 @@
                 "properties": {
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "installments": {
                     "type": "integer",
@@ -19400,7 +19562,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -19411,7 +19573,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -19567,7 +19729,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -19578,7 +19740,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d{1,2})?$"
+                        "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                       },
                       {
                         "type": "null"
@@ -19802,7 +19964,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "text": {
                     "type": "string",
@@ -20121,7 +20283,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "paidOn": {
                     "type": "string",
@@ -20130,6 +20292,35 @@
                   "note": {
                     "type": "string",
                     "maxLength": 200
+                  },
+                  "goalDeductions": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "goalId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "amount": {
+                          "type": "string",
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
+                        }
+                      },
+                      "required": [
+                        "goalId",
+                        "amount"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "acceptReserveShortfall": {
+                    "type": "boolean"
+                  },
+                  "acceptNegativeBalance": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -20300,7 +20491,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "receivedOn": {
                     "type": "string",
@@ -20323,7 +20514,7 @@
                         },
                         "amount": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [
@@ -20446,7 +20637,7 @@
                   },
                   "amount": {
                     "type": "string",
-                    "pattern": "^\\d+(\\.\\d{1,2})?$"
+                    "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "receivedOn": {
                     "type": "string",
@@ -20469,7 +20660,7 @@
                         },
                         "amount": {
                           "type": "string",
-                          "pattern": "^\\d+(\\.\\d{1,2})?$"
+                          "pattern": "^0*\\d{1,12}(\\.\\d{1,2})?$"
                         }
                       },
                       "required": [

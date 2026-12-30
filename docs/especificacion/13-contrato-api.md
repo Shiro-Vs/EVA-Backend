@@ -52,7 +52,7 @@ Leyenda: 🔒 exige `Idempotency-Key` · ⏩ vista previa disponible · **[E2]**
 | Método y ruta | Descripción |
 | --- | --- |
 | `GET /me` | Perfil y preferencias (`defaultFreeDays`, `exitDaysLimit`, zona). Crea el perfil en el primer acceso. |
-| `PATCH /me` | Actualiza nombre, `defaultFreeDays`, `exitDaysLimit`, preferencias. |
+| `PATCH /me` | Actualiza nombre, `timezone` (D-95), `defaultFreeDays`, `exitDaysLimit`, preferencias. |
 
 ### Cuentas
 
@@ -89,7 +89,7 @@ Leyenda: 🔒 exige `Idempotency-Key` · ⏩ vista previa disponible · **[E2]**
 | `GET /billing-cycles/{id}` | Ciclo con cargos, pago al proveedor y `costSummary`. |
 | `GET /subscriptions/{id}/terms` ✅ | Versiones de precio y calendario con su vigencia. |
 | `POST /subscriptions/{id}/price-change/preview` ⏩ · `POST /subscriptions/{id}/price-change` 🔒 ✅ **[E2, implementado]** | Cambio de precio del proveedor desde el inicio de un ciclo futuro (`effectiveFrom`). La vista previa **propone** `suggestedQuota` (`ceil(precio / plazas ocupadas)`) y por plaza `currentQuota`/`proposedQuota`; con `quotas: [{seatId, quota}]` muestra además los ajustes y el crédito liberado. Aplicar cambia el precio, los ciclos desde esa fecha y **solo** las cuotas confirmadas (RN-Q03/Q04), reutilizando el cambio de cuota (`mode`: `per_renewal`/`lump`). Errores: `PRICE_UNCHANGED`, `PRICE_CHANGE_EXISTS`, `PRICE_CHANGE_BLOCKED` (ciclo ya pagado al proveedor), `SEAT_NOT_IN_PROPOSAL`, `QUOTA_CHANGE_EXISTS`, más los de fecha de cuota. |
-| `POST /subscriptions/{id}/calendar-changes/preview` ⏩ · `POST /subscriptions/{id}/calendar-changes` 🔒 · `GET /subscriptions/{id}/calendar-changes` ✅ **[E2, implementado]** | `kind`: `shift_renewal` / `advance_renewal` (`newDate`), `change_interval` (`interval`, rige desde la próxima renovación), `suspend`, `reactivate` (`renewalDate`). La vista previa lista ciclos y vencimientos afectados con `amountsUnchanged: true`. Errores: `NEW_DATE_NOT_FUTURE`, `NEW_DATE_BEFORE_CYCLE_START`, `NEW_DATE_UNCHANGED`, `ADVANCE_NOT_EARLIER`, `NO_CURRENT_CYCLE`, `INTERVAL_UNCHANGED`, `SUBSCRIPTION_SUSPENDED`, `SUBSCRIPTION_NOT_SUSPENDED`, `REACTIVATE_DATE_INVALID`, `CALENDAR_CHANGE_BLOCKED` (ciclos futuros con cargos o pago), `CALENDAR_CHANGE_UNSUPPORTED` (cambio de precio programado alrededor del ciclo). |
+| `POST /subscriptions/{id}/calendar-changes/preview` ⏩ · `POST /subscriptions/{id}/calendar-changes` 🔒 · `GET /subscriptions/{id}/calendar-changes` ✅ **[E2, implementado]** | `kind`: `shift_renewal` / `advance_renewal` (`newDate`), `change_interval` (`interval`, rige desde la próxima renovación), `suspend`, `reactivate` (`renewalDate`). La vista previa lista ciclos y vencimientos afectados con `amountsUnchanged: true`, y en `withdrawnCharges` los cargos adelantados sin cobrar que se retiran (D-96). Errores: `NEW_DATE_NOT_FUTURE`, `NEW_DATE_BEFORE_CYCLE_START`, `NEW_DATE_UNCHANGED`, `ADVANCE_NOT_EARLIER`, `NO_CURRENT_CYCLE`, `INTERVAL_UNCHANGED`, `SUBSCRIPTION_SUSPENDED`, `SUBSCRIPTION_NOT_SUSPENDED`, `REACTIVATE_DATE_INVALID`, `CALENDAR_CHANGE_BLOCKED` (ciclos futuros con cargos o pago), `CALENDAR_CHANGE_UNSUPPORTED` (cambio de precio programado alrededor del ciclo). |
 
 ### Plazas y participantes
 
@@ -197,7 +197,13 @@ Formato único:
 | 428 | `PRECONDITION_REQUIRED` | Falta `If-Match` en un `PATCH` |
 | 422 | `PREVIEW_REQUIRED` / `PREVIEW_INVALID` / `PREVIEW_MISMATCH` | Falta el `previewToken`, es inválido/ajeno, o las entradas difieren de las previsualizadas |
 | 409 | `PREVIEW_STALE` | El token caducó (10 min) o el estado cambió desde la vista previa |
-| 422 | `OPERATION_LINKED` | La operación respalda un cobro, devolución o pago al proveedor: se revierte ese registro |
+| 422 | `OPERATION_LINKED` | La operación respalda un cobro (de servicios o de una cuenta por cobrar), devolución, préstamo, tarjeta o pago al proveedor: se revierte ese registro. `details.links` dice cuál |
+| 422 | `GOAL_RESERVE_CONFLICT` | La salida usa dinero reservado para metas (RN-GO04, D-89). `details {accountId, eaten, goals[]}`; se reintenta con `goalDeductions` o `acceptReserveShortfall`. Aplica a operaciones y su corrección, recurrentes, captura, pago a proveedor, préstamos y devoluciones |
+| 422 | `NEGATIVE_BALANCE` | La salida dejaría la cuenta en negativo (D-94). `details {accountId, accountName, balance, balanceAfter}`; se reintenta con `acceptNegativeBalance`. Si además usa dinero reservado, llega primero `GOAL_RESERVE_CONFLICT` con `details.negativeBalance`. |
+| 409 | `ACCOUNT_NAME_EXISTS` · `CONTACT_NAME_EXISTS` | Ya hay una cuenta o un contacto activo con ese nombre (D-97), al crear, renombrar o restaurar. `details {existingId}`. |
+| 422 | `CATEGORY_KIND_MISMATCH` | La categoría es solo de ingresos o solo de gastos y no corresponde (D-97). `details {categoryId, categoryKind, direction}`. |
+| 422 | `REVERSAL_BEFORE_ORIGINAL` | La reversión tendría fecha anterior al movimiento (D-97). `details {occurredOn}`. |
+| 422 | `ACCOUNT_HAS_RESERVES` | Archivar o eliminar una cuenta con dinero reservado por metas activas (D-91). `details.goals[]` |
 | 422 | `OBLIGATION_NOT_PAYABLE` | El cargo está cancelado o no admite pagos |
 | 422 | `SUBSCRIPTION_PERSONAL` / `SUBSCRIPTION_ARCHIVED` | Plazas de terceros en un servicio personal, o servicio archivado |
 | 422 | `ALREADY_RELEASED` / `RESERVATION_NOT_ACTIVE` | Aplicación ya liberada / reserva consumida |
@@ -405,7 +411,7 @@ El ciclo conserva su inicio el 7 aunque se pagó el 10 (RN-C06, A14). Con una cu
 
 ## 6. Anexo: rutas fuera de `/v1` y añadidas después de la Entrega 1
 
-El contrato completo y vigente es `EVA-Backend/openapi.json` (239 operaciones bajo `/v1`). Aquí se resumen las rutas fuera de `/v1` y los grupos recientes incorporados tras la Entrega 6.
+El contrato completo y vigente es `EVA-Backend/openapi.json` (240 operaciones bajo `/v1`). Aquí se resumen las rutas fuera de `/v1` y los grupos recientes incorporados tras la Entrega 6.
 
 | Ruta | Autenticación | Para qué |
 | --- | --- | --- |

@@ -77,7 +77,7 @@ NODOS = {
         donde=["render.com → Blueprint «EVA» → servicio eva-api", "Repositorio privado Shiro-Vs/EVA-Backend, rama main (despliegue automático)"],
         datos=[("Direcciones", "api.eva-app.lat (dominio propio, HTTPS) · eva-api-6bef.onrender.com"), ("Compilación", "npm ci --include=dev"),
                ("Arranque", "npm run start:prod (auto-migra BD en src/main.ts y levanta Fastify)"), ("Salud", "GET /healthz (con commit y rama de Render) y /readyz"),
-               ("Rutas", "239 operaciones en /v1 (JWT) · /jobs/daily (secreto) · /webhooks/resend (firma Svix) · /webhooks/email (genérica, apagada)"),
+               ("Rutas", "239 operaciones en /v1 (JWT) · /jobs/daily (secreto) · /webhooks/resend (firma Svix)"),
                ("Plan", "gratuito: se duerme tras ~15 min y su disco se borra en cada reinicio")],
         vars=[("NODE_VERSION", "22", PUBLICO, ""), ("LOG_LEVEL", "info", PUBLICO, ""), ("TZ_DEFAULT", "America/Lima", PUBLICO, "Zona horaria de las fechas"),
               ("AUTH_MODE", "jwks", PUBLICO, "Verifica tokens de Supabase"), ("AUTH_JWKS_URL", f"{SUPA}/auth/v1/.well-known/jwks.json", PUBLICO, "Claves públicas de firma (ES256)"),

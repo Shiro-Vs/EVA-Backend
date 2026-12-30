@@ -5,8 +5,10 @@ import { formatMoney, parseMoney } from '../domain/money.js';
 import { notFound, unprocessable } from '../http/errors.js';
 import { audit } from '../infra/audit.js';
 import { one } from '../infra/db/db.js';
+import { usableCategory } from './categories.js';
 import { listCharges } from './charges.js';
 import type { Ctx } from './context.js';
+import { applyDeductions, decideReserve, type ReserveDecision } from './goals.js';
 import { activeAccount, insertOperation, resolveDate, reverseOperationCore } from './operations.js';
 import { syncSubscription } from './sync.js';
 
@@ -40,7 +42,7 @@ const paymentJson = (p: PaymentRow) => ({
 });
 
 /** Pago real del ciclo, independiente de los cobros (RN-F01…F03). El calendario no se mueve (RN-C06). */
-export async function registerSupplierPayment(ctx: Ctx, cycleId: string, i: { accountId: string; amount: string; paidOn?: string; note?: string }) {
+export async function registerSupplierPayment(ctx: Ctx, cycleId: string, i: { accountId: string; amount: string; paidOn?: string; note?: string } & ReserveDecision) {
   const c = await cycleRow(ctx, cycleId);
   await sql`select 1 from subscription where owner_id = ${ctx.ownerId} and id = ${c.subscription_id} for update`.execute(ctx.trx);
   const amount = parseMoney(i.amount);
@@ -52,7 +54,10 @@ export async function registerSupplierPayment(ctx: Ctx, cycleId: string, i: { ac
   // El pago hereda la categoría del servicio: así consume presupuesto (RN-BU06).
   const svc = await one<{ category_id: string | null; status: string }>(ctx.trx, sql<{ category_id: string | null; status: string }>`select category_id, status from subscription where owner_id = ${ctx.ownerId} and id = ${c.subscription_id}`);
   if (svc?.status === 'archived') throw unprocessable('SUBSCRIPTION_ARCHIVED', 'El servicio está archivado');
-  const opId = await insertOperation(ctx, { kind: 'expense', date: paidOn, description: i.note?.trim() || `Pago de ${c.subscription_name} (${c.start_date} → ${c.end_date})`, source: 'manual', categoryId: svc?.category_id ?? null }, [{ accountId: i.accountId, amount: -amount }]);
+  const categoryId = await usableCategory(ctx, svc?.category_id ?? null, 'expense', { allowArchived: true });
+  const deductions = await decideReserve(ctx, i.accountId, amount, i); // RN-GO04
+  const opId = await insertOperation(ctx, { kind: 'expense', date: paidOn, description: i.note?.trim() || `Pago de ${c.subscription_name} (${c.start_date} → ${c.end_date})`, source: 'manual', categoryId }, [{ accountId: i.accountId, amount: -amount }]);
+  await applyDeductions(ctx, i.accountId, opId, deductions);
   await sql`
     insert into supplier_payment (owner_id, cycle_id, operation_id, amount_real, announced_price_snapshot, paid_on)
     values (${ctx.ownerId}, ${cycleId}, ${opId}, ${formatMoney(amount)}, ${c.terms_snapshot.announcedPrice}, ${formatISO(paidOn)})`.execute(ctx.trx);

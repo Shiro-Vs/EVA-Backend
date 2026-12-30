@@ -5,6 +5,7 @@ import { notFound, unprocessable } from '../http/errors.js';
 import { audit } from '../infra/audit.js';
 import { one, rows } from '../infra/db/db.js';
 import { ts, type Ctx } from './context.js';
+import { applyDeductions, decideReserve, type ReserveDecision } from './goals.js';
 import { activeAccount, insertOperation, resolveDate, reverseOperationCore } from './operations.js';
 
 /** Programa una devolución sin validar (la usan procesos que ya liberaron el crédito, como la baja). RN-X06: aún no sale dinero. */
@@ -60,7 +61,7 @@ export async function createRefund(ctx: Ctx, i: { receiptId: string; amount: str
 }
 
 /** Registra la salida real: una operación de egreso desde la cuenta elegida (RN-X06). */
-export async function payRefund(ctx: Ctx, id: string, i: { accountId: string; paidOn?: string; note?: string }) {
+export async function payRefund(ctx: Ctx, id: string, i: { accountId: string; paidOn?: string; note?: string } & ReserveDecision) {
   const f = await one<{ id: string; contact_id: string; amount: string; status: string; contact_name: string }>(ctx.trx, sql<{ id: string; contact_id: string; amount: string; status: string; contact_name: string }>`
     select f.id, f.contact_id, f.amount, f.status, c.name as contact_name from refund f join contact c on c.id = f.contact_id and c.owner_id = f.owner_id
     where f.owner_id = ${ctx.ownerId} and f.id = ${id} for update of f`);
@@ -69,7 +70,9 @@ export async function payRefund(ctx: Ctx, id: string, i: { accountId: string; pa
   await activeAccount(ctx, i.accountId);
   const date = resolveDate(ctx, i.paidOn);
   const amount = parseMoney(f.amount);
+  const deductions = await decideReserve(ctx, i.accountId, amount, i); // RN-GO04
   const op = await insertOperation(ctx, { kind: 'expense', date, description: i.note?.trim() || `Devolución a ${f.contact_name}`, contactId: f.contact_id }, [{ accountId: i.accountId, amount: -amount }]);
+  await applyDeductions(ctx, i.accountId, op, deductions);
   await sql`update refund set status = 'paid', operation_id = ${op} where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'refund.pay', entityType: 'refund', entityId: id, changes: { amount: formatMoney(amount), operationId: op } });
   return getRefund(ctx, id);

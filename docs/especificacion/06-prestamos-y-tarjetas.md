@@ -12,7 +12,7 @@ El **préstamo mínimo** (para convertir deuda de servicios) se implementa en la
 | RN-L04 | **Deuda de servicios convertida**: sin interés por defecto, con opción de configurar condiciones al convertir. Un retiro con varios servicios crea **un préstamo nuevo** del contacto con conceptos por origen; **no se mezcla** con préstamos anteriores. | C |
 | RN-L05 | **Abonos**: el administrador **elige** a qué cuotas o conceptos aplicarlos; no hay orden automático por antigüedad. | C |
 | RN-L06 | **Dentro de cada cuota**: primero capital, después interés (predeterminado), configurable por préstamo y modificable antes de confirmar. No se difieren automáticamente todos los intereses hasta cancelar el capital total. No se afirma que coincida con reglas bancarias. | C |
-| RN-L07 | **Frecuencia de interés** configurable (mensual mostrada como recomendada). No implica recomendar tasa ni activarla por defecto. | C |
+| RN-L07 | **Frecuencia de interés**: solo mensual (D-98). No implica recomendar tasa ni activarla por defecto. | C |
 | RN-L08 | **Pago anticipado**: elegible por préstamo entre *mantener el interés acordado* o *solo el devengado*. Si es devengado y se cancela a mitad de período: *prorrateo diario base 30 (mensual)* o *período iniciado completo*. | C |
 | RN-L09 | **Capitalización**: solo cuando el usuario la **solicita y confirma**; sin frecuencia automática. Registra importe, fecha y conceptos capitalizados sin duplicar deuda. | C |
 | RN-L10 | **Cargos por atraso** configurables con **cálculo previo y confirmación** antes de aplicar. | C |

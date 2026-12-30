@@ -7,6 +7,7 @@ import { one, rows } from '../infra/db/db.js';
 import { checkPreviewToken, makePreviewToken } from '../infra/preview.js';
 import type { Ctx } from './context.js';
 import { assertActiveCategory } from './categories.js';
+import { applyDeductions, negativeAfter, negativeBalanceError, reserveConflict, reserveConflictError, validateDeductions, type Deduction, type NegativeBalance, type ReserveConflict, type ReserveDecision } from './goals.js';
 import { activeAccount, getOperation, hasOperationLink, insertOperation, operationLinks, requireOwned, resolveDate, reverseOperationCore } from './operations.js';
 import { buildPlan as buildReceiptPlan, getReceipt, issueJson, writeReceipt, type ReceiptInput } from './receipts.js';
 
@@ -43,7 +44,7 @@ export async function patchOperation(ctx: Ctx, id: string, version: number, p: O
   if (op.version !== version) throw conflict('CONFLICT_VERSION', 'The operation was modified; reload and retry');
   if (op.kind === 'reversal' || op.status === 'reversed') throw unprocessable('OPERATION_NOT_EDITABLE', 'A reversed operation or a reversal cannot be edited: the evidence stays as it was');
 
-  if (p.categoryId) await assertActiveCategory(ctx, p.categoryId);
+  if (p.categoryId) await assertActiveCategory(ctx, p.categoryId, op.kind === 'income' || op.kind === 'expense' ? op.kind : undefined);
   if (p.contactId) await requireOwned(ctx, 'contact', p.contactId);
   if (p.contactId !== undefined && p.contactId !== op.contact_id) {
     if (hasOperationLink(await operationLinks(ctx, id))) throw unprocessable('OPERATION_LINKED', 'The contact of a linked operation cannot be changed');
@@ -135,6 +136,72 @@ const opDelta = (p: OpPlan) => {
   for (const [k, v] of d) if (v === 0n) d.delete(k);
   return d;
 };
+interface GoalPlan {
+  /** Descuentos de metas que llevará la operación corregida. */
+  deductions: Deduction[];
+  /** Transferencia vinculada a una meta: lo que vuelve a quedar reservado en el destino. */
+  transfer: { goalId: string; accountId: string; amount: bigint } | null;
+  /** Falta decidir (RN-GO04): la corrección usa más dinero reservado que el ya descontado. */
+  pending: ReserveConflict | null;
+}
+
+/**
+ * Qué pasa con las metas al corregir (D-89). Revertir compensa los aportes de la original; aquí se decide qué lleva la nueva:
+ * se conserva el mismo descuento en la misma meta y solo se pregunta si ya no alcanza. Se calcula ANTES de tocar nada.
+ */
+async function planGoals(ctx: Ctx, p: OpPlan, d: ReserveDecision): Promise<GoalPlan> {
+  if (p.op.kind === 'income') return { deductions: [], transfer: null, pending: null };
+  const old = await rows<{ goal_id: string; account_id: string; kind: string; amount: string; have: string }>(ctx.trx, sql`
+    select c.goal_id, c.account_id, c.kind, sum(c.amount) as amount,
+           (select coalesce(sum(x.amount), 0.00) from goal_contribution x where x.owner_id = c.owner_id and x.goal_id = c.goal_id and x.account_id = c.account_id) as have
+    from goal_contribution c where c.owner_id = ${ctx.ownerId} and c.operation_id = ${p.op.id} and c.kind in ('spend','transfer')
+    group by c.owner_id, c.goal_id, c.account_id, c.kind order by c.goal_id`);
+  const signed = (v: string) => parseMoney(v, { allowNegative: true });
+  const sameFrom = p.newFrom === p.oldFrom;
+
+  // Cómo queda la cuenta de salida tras deshacer la original: saldo devuelto y aportes compensados.
+  const undone = { balance: sameFrom ? p.oldAmount : p.newFrom === p.oldTo ? -p.oldAmount : 0n, reserved: new Map<string, bigint>() };
+  let transfer: GoalPlan['transfer'] = null;
+  for (const r of old) {
+    const amount = signed(r.amount);
+    if (r.kind === 'spend') { if (r.account_id === p.newFrom) addTo(undone.reserved, r.goal_id, -amount); continue; }
+    const have = signed(r.have);
+    const taken = have < amount ? (have > 0n ? have : 0n) : amount; // lo que se retira al revertir; el resto ya se había liberado
+    if (r.account_id === p.newFrom) addTo(undone.reserved, r.goal_id, -taken);
+    const back = p.newAmount - (amount - taken);
+    const dest = await one<{ type: string }>(ctx.trx, sql<{ type: string }>`select type from account where owner_id = ${ctx.ownerId} and id = ${p.newTo}`);
+    if (back > 0n && dest?.type !== 'credit') transfer = { goalId: r.goal_id, accountId: p.newTo!, amount: back };
+  }
+
+  // Mismo descuento, misma meta, sin pasar del nuevo importe. Si el dinero ya no sale de esa cuenta, el descuento no aplica.
+  const kept: Deduction[] = [];
+  let room = p.newAmount;
+  for (const r of old) {
+    if (r.kind !== 'spend' || r.account_id !== p.newFrom || room <= 0n) continue;
+    const take = -signed(r.amount) < room ? -signed(r.amount) : room;
+    kept.push({ goalId: r.goal_id, amount: m(take) });
+    room -= take;
+  }
+
+  const conflictNow = await reserveConflict(ctx, p.newFrom, p.newAmount, undone);
+  if (!conflictNow) return { deductions: kept, transfer, pending: null };
+  if (d.goalDeductions && d.goalDeductions.length > 0) {
+    await validateDeductions(ctx, p.newFrom, conflictNow.eaten, d.goalDeductions, conflictNow.goals);
+    return { deductions: d.goalDeductions, transfer, pending: null };
+  }
+  const covered = kept.filter((k) => conflictNow.goals.some((g) => g.goalId === k.goalId)).reduce((a, k) => a + parseMoney(k.amount), 0n);
+  const notWorse = sameFrom && p.newAmount <= p.oldAmount; // ya se decidió al registrarla y la corrección no usa más
+  const enough = covered >= conflictNow.eaten || notWorse || !!d.acceptReserveShortfall;
+  return { deductions: kept, transfer, pending: enough ? null : conflictNow };
+}
+
+/** Cuentas que la corrección dejaría (más) en negativo: solo cuentan las que bajan respecto de hoy (D-94). */
+async function negativesOf(ctx: Ctx, p: OpPlan): Promise<NegativeBalance[]> {
+  const out: NegativeBalance[] = [];
+  for (const [accountId, d] of opDelta(p)) { const n = await negativeAfter(ctx, accountId, -d); if (n) out.push(n); }
+  return out;
+}
+
 const opInputs = (id: string, i: OperationCorrection) => ({ id, amount: i.amount === undefined ? null : formatMoney(parseMoney(i.amount)), accountId: i.accountId ?? null, toAccountId: i.toAccountId ?? null, date: i.date ?? null });
 
 async function opPreviewJson(ctx: Ctx, p: OpPlan) {
@@ -154,18 +221,36 @@ async function opPreviewJson(ctx: Ctx, p: OpPlan) {
 
 export async function previewOperationCorrection(ctx: Ctx, id: string, i: OperationCorrection) {
   const p = await buildOpPlan(ctx, id, i);
-  return { ...(await opPreviewJson(ctx, p)), previewToken: makePreviewToken(ctx.previewSecret, { scope: 'operation.correct', ownerId: ctx.ownerId, inputs: opInputs(id, i), state: { version: p.op.version } }, ctx.nowMs) };
+  const g = await planGoals(ctx, p, {});
+  const goals = {
+    deductions: g.deductions,
+    transfer: g.transfer ? { ...g.transfer, amount: m(g.transfer.amount) } : null,
+    /** Si no es null, al confirmar hay que enviar `goalDeductions` o `acceptReserveShortfall`. */
+    decisionNeeded: g.pending ? { accountId: p.newFrom, eaten: m(g.pending.eaten), goals: g.pending.goals } : null,
+  };
+  /** Si no está vacía, al confirmar hay que enviar `acceptNegativeBalance`. */
+  const negativeBalances = await negativesOf(ctx, p);
+  return { ...(await opPreviewJson(ctx, p)), goals, negativeBalances, previewToken: makePreviewToken(ctx.previewSecret, { scope: 'operation.correct', ownerId: ctx.ownerId, inputs: opInputs(id, i), state: { version: p.op.version } }, ctx.nowMs) };
 }
 
-export async function applyOperationCorrection(ctx: Ctx, id: string, body: OperationCorrection & { reason: string; previewToken: string }) {
-  const { reason, previewToken, ...i } = body;
+export async function applyOperationCorrection(ctx: Ctx, id: string, body: OperationCorrection & ReserveDecision & { reason: string; previewToken: string }) {
+  const { reason, previewToken, goalDeductions, acceptReserveShortfall, acceptNegativeBalance, ...i } = body;
   const p = await buildOpPlan(ctx, id, i);
   checkPreviewToken(ctx.previewSecret, previewToken, { scope: 'operation.correct', ownerId: ctx.ownerId, inputs: opInputs(id, i), state: { version: p.op.version } }, ctx.nowMs);
+  const goals = await planGoals(ctx, p, { goalDeductions, acceptReserveShortfall });
+  const negative = acceptNegativeBalance ? null : (await negativesOf(ctx, p))[0] ?? null;
+  if (goals.pending) throw reserveConflictError(p.newFrom, goals.pending, negative);
+  if (negative) throw negativeBalanceError(negative);
   const reversalId = await reverseOperationCore(ctx, id, reason.trim());
   const entries = p.op.kind === 'transfer'
     ? [{ accountId: p.newFrom, amount: -p.newAmount }, { accountId: p.newTo!, amount: p.newAmount }]
     : [{ accountId: p.newFrom, amount: p.op.kind === 'income' ? p.newAmount : -p.newAmount }];
   const newId = await insertOperation(ctx, { kind: p.op.kind, date: parseISO(p.newDate), time: p.op.occurred_time, concept: p.op.concept as 'ordinary' | 'loan_disbursement' | 'loan_payment' | 'reconciliation', description: p.op.description, contactId: p.op.contact_id, categoryId: p.op.category_id, source: p.op.source }, entries);
+  await applyDeductions(ctx, p.newFrom, newId, goals.deductions);
+  if (goals.transfer) {
+    await sql`insert into goal_contribution (owner_id, goal_id, account_id, amount, kind, operation_id, created_by)
+              values (${ctx.ownerId}, ${goals.transfer.goalId}, ${goals.transfer.accountId}, ${m(goals.transfer.amount)}, 'transfer', ${newId}, ${ctx.actorId})`.execute(ctx.trx);
+  }
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'operation.correct', entityType: 'financial_operation', entityId: id, reason: reason.trim(),
     changes: { replacedBy: newId, reversalId, from: { amount: m(p.oldAmount), accountId: p.oldFrom, date: p.oldDate }, to: { amount: m(p.newAmount), accountId: p.newFrom, date: p.newDate } } });
   return { reversalId, operation: await getOperation(ctx, newId), effects: (await opPreviewJson(ctx, p)).effects };

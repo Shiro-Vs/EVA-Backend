@@ -193,6 +193,7 @@ export async function suggestSmartCategories(
     left join category p on p.id = c.parent_id and p.owner_id = c.owner_id
     where c.owner_id = ${ctx.ownerId} and c.status = 'active'
       and (c.parent_id is null or p.status = 'active')
+      and (${input.direction ?? null}::text is null or c.kind = 'both' or c.kind = ${input.direction ?? null})
     order by coalesce(p.name, c.name), c.parent_id nulls first, c.name`);
 
   if (cats.length === 0) return { suggestions: [], autoAssign: null };

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
-import { formatISO, parseISO, todayIn } from '../domain/localDate.js';
+import { formatISO, parseISO, todayIn, zoneOr } from '../domain/localDate.js';
 import { formatMoney, parseMoney } from '../domain/money.js';
 import { notFound, unprocessable } from '../http/errors.js';
 import { audit } from '../infra/audit.js';
@@ -15,8 +15,10 @@ import { ts, type Ctx } from './context.js';
 import { listGoals } from './goals.js';
 import { listLoans } from './loans.js';
 import { listBankLoans } from './bankLoans.js';
+import { openReceivables } from './receivables.js';
 import { catLabel, computeRange, fetchEntryRows, FLOW_LABEL, flowTypeOf } from './reports.js';
 import { requireOwned } from './operations.js';
+import { timezoneOf } from './profile.js';
 import { cycleCost } from './supplier.js';
 import { contactStatement } from './statement.js';
 
@@ -162,14 +164,16 @@ async function contactsTable(ctx: Ctx): Promise<ExportTable> {
   const today = formatISO(ctx.today);
   const cs = await rows<{ name: string; pending: string; overdue: string; credit: string }>(ctx.trx, sql`
     select c.name,
-      coalesce((select sum(b.pending_amount) from v_obligation_balance b where b.owner_id = c.owner_id and b.contact_id = c.id and b.pending_amount > 0), 0) as pending,
+      coalesce((select sum(b.pending_amount) from v_obligation_balance b where b.owner_id = c.owner_id and b.contact_id = c.id and b.pending_amount > 0), 0)
+        + coalesce((select sum(r.pending) from ${openReceivables} r where r.owner_id = c.owner_id and r.contact_id = c.id), 0) as pending,
       coalesce((select sum(b.pending_amount) from v_obligation_balance b join v_charge_due d on d.obligation_id = b.obligation_id
-                where b.owner_id = c.owner_id and b.contact_id = c.id and b.pending_amount > 0 and d.effective_due_date < ${today}::date), 0) as overdue,
+                where b.owner_id = c.owner_id and b.contact_id = c.id and b.pending_amount > 0 and d.effective_due_date < ${today}::date), 0)
+        + coalesce((select sum(r.pending) from ${openReceivables} r where r.owner_id = c.owner_id and r.contact_id = c.id and r.due_date < ${today}::date), 0) as overdue,
       coalesce((select sum(a.free) from v_receipt_availability a where a.owner_id = c.owner_id and a.contact_id = c.id), 0) as credit
     from contact c where c.owner_id = ${ctx.ownerId} and c.status = 'active' order by lower(c.name), c.id`);
   const rs = cs.map((c) => ({ name: c.name, pending: m(c.pending), overdue: m(c.overdue), credit: m(c.credit) }));
   return {
-    id: 'contacts', title: SECTION_TITLE.contacts, note: `A la fecha de hoy (${today}), no al periodo elegido. El pendiente no incluye lo convertido a préstamo.`,
+    id: 'contacts', title: SECTION_TITLE.contacts, note: `A la fecha de hoy (${today}), no al periodo elegido. El pendiente incluye las cuentas por cobrar y no incluye lo convertido a préstamo.`,
     columns: [col('name', 'Contacto'), col('pending', 'Pendiente', 'money'), col('overdue', 'Vencido', 'money'), col('credit', 'Saldo a favor', 'money')],
     rows: rs, totals: { pending: sum(rs, 'pending'), overdue: sum(rs, 'overdue'), credit: sum(rs, 'credit') },
   };
@@ -305,7 +309,7 @@ async function buildTablesCheck(ctx: Ctx, r: ExportRequest) {
 export async function runExportJob(env: { db: DB; now: () => Date; timeZone: string; previewSecret: string; deps: ExportDeps }, ownerId: string, jobId: string) {
   try {
     await inTx(env.db, async (trx) => {
-      const ctx: Ctx = { trx, ownerId, actorId: ownerId, today: todayIn(env.timeZone, env.now()), nowMs: env.now().getTime(), previewSecret: env.previewSecret };
+      const ctx: Ctx = { trx, ownerId, actorId: ownerId, today: todayIn(zoneOr(await timezoneOf(trx, ownerId), env.timeZone), env.now()), nowMs: env.now().getTime(), previewSecret: env.previewSecret };
       const j = await one<{ params: ExportRequest; status: string }>(trx, sql<{ params: ExportRequest; status: string }>`select params, status from export_job where owner_id = ${ownerId} and id = ${jobId} for update`);
       if (!j || j.status !== 'queued') return;
       await sql`update export_job set status = 'running' where owner_id = ${ownerId} and id = ${jobId}`.execute(trx);

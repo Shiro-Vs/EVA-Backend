@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { sql } from 'kysely';
-import { todayIn } from '../domain/localDate.js';
+import { todayIn, zoneOr } from '../domain/localDate.js';
 import { formatMoney, parseMoney } from '../domain/money.js';
 import { notFound, unprocessable } from '../http/errors.js';
 import { audit } from '../infra/audit.js';
@@ -284,7 +284,7 @@ export async function restoreBackup(ctx: Ctx, deps: BackupDeps, id: string, mode
       for (const t of [...cat.order].reverse()) await sql`delete from ${q(t)} where owner_id = ${ctx.ownerId}`.execute(ctx.trx);
       const p = payload.userProfile;
       if (p) {
-        await sql`update user_profile set display_name = ${p.display_name as string}, timezone = ${p.timezone as string}, default_free_days = ${p.default_free_days as number}, exit_days_limit = ${(p.exit_days_limit ?? null) as number | null}, preferences = ${JSON.stringify(p.preferences ?? {})}::jsonb where id = ${ctx.ownerId}`.execute(ctx.trx);
+        await sql`update user_profile set display_name = ${p.display_name as string}, timezone = ${zoneOr(p.timezone as string, 'America/Lima')}, default_free_days = ${p.default_free_days as number}, exit_days_limit = ${(p.exit_days_limit ?? null) as number | null}, preferences = ${JSON.stringify(p.preferences ?? {})}::jsonb where id = ${ctx.ownerId}`.execute(ctx.trx);
       }
     }
     for (const t of cat.order) inserted[t] = await insertTable(ctx, cat, t, payload.tables[t] ?? [], manifest.tables[t]?.columns ?? Object.keys((payload.tables[t] ?? [])[0] ?? {}));
@@ -315,13 +315,13 @@ const DUE_DAYS = { weekly: 7, monthly: 30 } as const;
 
 /** Crea la copia automática de quien la tenga activada y ya le toque. Lo llama un trabajo programado, no un usuario. */
 export async function runDueBackups(env: { db: DB; now: () => Date; timeZone: string; previewSecret: string; backup: BackupDeps; only?: string[] }) {
-  const all = await rows<{ id: string }>(env.db, sql`select id from user_profile order by id`);
+  const all = await rows<{ id: string; timezone: string }>(env.db, sql`select id, timezone from user_profile order by id`);
   const users = env.only ? all.filter((u) => env.only!.includes(u.id)) : all;
   const out: Array<{ ownerId: string; created: boolean; backupId?: string; pruned?: number; error?: string }> = [];
   for (const u of users) {
     try {
       const r = await inTx(env.db, async (trx) => {
-        const ctx: Ctx = { trx, ownerId: u.id, actorId: u.id, today: todayIn(env.timeZone, env.now()), nowMs: env.now().getTime(), previewSecret: env.previewSecret };
+        const ctx: Ctx = { trx, ownerId: u.id, actorId: u.id, today: todayIn(zoneOr(u.timezone, env.timeZone), env.now()), nowMs: env.now().getTime(), previewSecret: env.previewSecret };
         const prefs = (await getPreferences(ctx)).backup;
         if (prefs.frequency === 'off') return { created: false };
         const last = await one<{ created_at: Date }>(trx, sql<{ created_at: Date }>`select created_at from backup where owner_id = ${u.id} and kind = 'auto' order by created_at desc limit 1`);

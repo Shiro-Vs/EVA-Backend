@@ -8,6 +8,7 @@ import { ts, type Ctx } from './context.js';
 import { consumeCourtesy } from './courtesy-core.js';
 import { convertDebtToLoan } from './loans.js';
 import { syncSubscription } from './sync.js';
+import { withdrawableCharges, withdrawCharges } from './upcoming.js';
 
 export interface CourtesyInput {
   kind: 'cycles' | 'until_date' | 'permanent';
@@ -153,12 +154,19 @@ export async function listCourtesies(ctx: Ctx, seatId: string) {
   return r.map((x) => view(x, formatISO(ctx.today)));
 }
 
-/** Termina la cortesía: los ciclos aún no emitidos vuelven a cobrarse; los ya eximidos conservan su exención. */
+/**
+ * Termina la cortesía: los ciclos que aún no empiezan vuelven a cobrarse, también el que apareció unos días antes (D-96);
+ * los ya empezados o adelantados a mano conservan su exención.
+ */
 export async function endCourtesy(ctx: Ctx, id: string) {
   const c = await one<CourtesyDbRow>(ctx.trx, sql<CourtesyDbRow>`select * from courtesy where owner_id = ${ctx.ownerId} and id = ${id} for update`);
   if (!c) throw notFound('Courtesy');
   if (c.status !== 'active') throw unprocessable('COURTESY_NOT_ACTIVE', 'The courtesy has already ended');
+  const seat = await loadSeat(ctx, c.seat_id);
+  await syncSubscription(ctx, seat.subscription_id);
+  await withdrawCharges(ctx, await withdrawableCharges(ctx, sql`mc.seat_id = ${c.seat_id} and mc.calc_snapshot->>'courtesyId' = ${id}`), 'Cortesía terminada');
   await sql`update courtesy set status = 'ended', ended_at = now() where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
+  await syncSubscription(ctx, seat.subscription_id);
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'courtesy.end', entityType: 'seat', entityId: c.seat_id, changes: { courtesyId: id } });
   const fresh = await one<CourtesyDbRow>(ctx.trx, sql<CourtesyDbRow>`select * from courtesy where owner_id = ${ctx.ownerId} and id = ${id}`);
   return view(fresh!, formatISO(ctx.today));

@@ -3,7 +3,7 @@ import type { ZodType } from 'zod';
 import { ZodError } from 'zod';
 import type { Ctx } from '../application/context.js';
 import { ensureProfile } from '../application/profile.js';
-import { todayIn } from '../domain/localDate.js';
+import { todayIn, zoneOr } from '../domain/localDate.js';
 import type { AuthUser, Authenticator } from '../infra/auth/auth.js';
 import { inTx, type DB } from '../infra/db/db.js';
 import { readKey, runIdempotent } from '../infra/idempotency.js';
@@ -19,7 +19,7 @@ export interface HttpDeps {
   now: () => Date;
   timeZone: string;
   previewSecret: string;
-  capture: { extractor: Extractor; files: FileStore; inboxDomain: string; dailyLimit: number; inboundSecret?: string; maxBytes: number };
+  capture: { extractor: Extractor; files: FileStore; inboxDomain: string; dailyLimit: number; maxBytes: number };
   analyst: Analyst;
   backup: { key: Buffer | null };
   exports: { syncMaxRows: number; ttlHours: number };
@@ -62,11 +62,12 @@ export function ifMatch(req: FastifyRequest): number {
   return n;
 }
 
-export const buildCtx = (deps: HttpDeps, user: AuthUser, trx: Ctx['trx']): Ctx => ({
+/** «Hoy» es el del usuario, según la zona horaria de su perfil (D-95). */
+export const buildCtx = (deps: HttpDeps, user: AuthUser, trx: Ctx['trx'], timezone: string): Ctx => ({
   trx,
   ownerId: user.userId,
   actorId: user.userId,
-  today: todayIn(deps.timeZone, deps.now()),
+  today: todayIn(zoneOr(timezone, deps.timeZone), deps.now()),
   nowMs: deps.now().getTime(),
   previewSecret: deps.previewSecret,
 });
@@ -75,8 +76,8 @@ export const buildCtx = (deps: HttpDeps, user: AuthUser, trx: Ctx['trx']): Ctx =
 export async function withCtx<T>(deps: HttpDeps, req: FastifyRequest, fn: (ctx: Ctx) => Promise<T>): Promise<T> {
   const user = req.user!;
   return inTx(deps.db, async (trx) => {
-    await ensureProfile(trx, user);
-    return fn(buildCtx(deps, user, trx));
+    const { timezone } = await ensureProfile(trx, user);
+    return fn(buildCtx(deps, user, trx, timezone));
   });
 }
 
@@ -88,8 +89,8 @@ export async function withIdempotency(
   const user = req.user!;
   const key = readKey(req.headers['idempotency-key']);
   // El perfil debe existir antes de guardar el registro de idempotencia (FK).
-  await inTx(deps.db, (trx) => ensureProfile(trx, user));
-  const res = await runIdempotent(deps.db, { ownerId: user.userId, key, endpoint, request: body }, async (trx) => fn(buildCtx(deps, user, trx)));
+  const { timezone } = await inTx(deps.db, (trx) => ensureProfile(trx, user));
+  const res = await runIdempotent(deps.db, { ownerId: user.userId, key, endpoint, request: body }, async (trx) => fn(buildCtx(deps, user, trx, timezone)));
   if (res.replayed) reply.header('Idempotency-Replayed', 'true');
   return reply.status(res.status).send(res.body);
 }

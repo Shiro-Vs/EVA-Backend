@@ -9,6 +9,7 @@ import { checkPreviewToken, makePreviewToken } from '../infra/preview.js';
 import type { Ctx } from './context.js';
 import { ts } from './context.js';
 import { activeAccount, insertOperation, resolveDate } from './operations.js';
+import { applyReservationsToUpcoming } from './charges.js';
 import { syncAllSubscriptions } from './sync.js';
 
 export interface ReceiptInput {
@@ -139,6 +140,7 @@ export async function writeReceipt(ctx: Ctx, i: ReceiptInput, p: Plan) {
   }
   if (p.remainder > 0n && p.reserveTo) {
     await sql`insert into credit_reservation (owner_id, receipt_id, target_subscription_id, amount) values (${ctx.ownerId}, ${rec!.id}, ${p.reserveTo}, ${formatMoney(p.remainder)})`.execute(ctx.trx);
+    await applyReservationsToUpcoming(ctx, i.contactId, p.reserveTo);
   }
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'receipt.create', entityType: 'receipt', entityId: rec!.id,
     changes: { amount: formatMoney(p.amount), allocations: created.length, remainder: formatMoney(p.remainder), reservedTo: p.reserveTo } });
@@ -189,6 +191,7 @@ export async function listContactReceipts(ctx: Ctx, contactId: string) {
 
 /** Crédito del contacto separado en libre y reservado, por servicio (RN-R09). */
 export async function contactCredit(ctx: Ctx, contactId: string) {
+  await syncAllSubscriptions(ctx); // un cargo recién aparecido puede haber usado parte de lo reservado
   const c = await one(ctx.trx, sql`select 1 as ok from contact where owner_id = ${ctx.ownerId} and id = ${contactId}`);
   if (!c) throw notFound('Contact');
   const rs = await rows<{ receipt_id: string; unapplied: string; reserved: string; free: string }>(ctx.trx, sql`
@@ -208,6 +211,7 @@ export async function contactCredit(ctx: Ctx, contactId: string) {
 
 /** Cambia el destino de una reserva: no mueve dinero ni crea ingreso (RN-R06, A09). */
 export async function moveReservation(ctx: Ctx, id: string, toSubscriptionId: string) {
+  await syncAllSubscriptions(ctx); // primero los servicios y después la reserva: el mismo orden de bloqueo que al cobrar
   const r = await one<{ id: string; status: string; target_subscription_id: string; receipt_id: string; amount: string }>(ctx.trx, sql<{ id: string; status: string; target_subscription_id: string; receipt_id: string; amount: string }>`
     select id, status, target_subscription_id, receipt_id, amount from credit_reservation where owner_id = ${ctx.ownerId} and id = ${id} for update`);
   if (!r) throw notFound('Reservation');
@@ -217,8 +221,11 @@ export async function moveReservation(ctx: Ctx, id: string, toSubscriptionId: st
   if (r.target_subscription_id !== toSubscriptionId) {
     await sql`update credit_reservation set target_subscription_id = ${toSubscriptionId} where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
     await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'reservation.move', entityType: 'credit_reservation', entityId: id, changes: { from: r.target_subscription_id, to: toSubscriptionId } });
+    const rc = await one<{ contact_id: string }>(ctx.trx, sql<{ contact_id: string }>`select contact_id from receipt where owner_id = ${ctx.ownerId} and id = ${r.receipt_id}`);
+    await applyReservationsToUpcoming(ctx, rc!.contact_id, toSubscriptionId);
   }
-  return { id, receiptId: r.receipt_id, subscriptionId: toSubscriptionId, amount: formatMoney(parseMoney(r.amount)), status: 'active' };
+  const after = await one<{ amount: string; status: string }>(ctx.trx, sql<{ amount: string; status: string }>`select amount, status from credit_reservation where owner_id = ${ctx.ownerId} and id = ${id}`);
+  return { id, receiptId: r.receipt_id, subscriptionId: toSubscriptionId, amount: formatMoney(parseMoney(after!.amount)), status: after!.status };
 }
 
 /** Libera una aplicación (deshacer). Si venía de una reserva, la reserva se restituye (RN-R07). */

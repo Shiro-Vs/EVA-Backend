@@ -4,11 +4,20 @@ import { formatMoney, parseMoney } from '../domain/money.js';
 import { notFound, unprocessable } from '../http/errors.js';
 import { audit } from '../infra/audit.js';
 import { one, rows } from '../infra/db/db.js';
-import { assertActiveCategory } from './categories.js';
+import { assertActiveCategory, usableCategory } from './categories.js';
 import { ts, type Ctx } from './context.js';
 import { activeAccount, createOperation, resolveDate, reverseOperationCore } from './operations.js';
 
 const m = (v: bigint | string) => (typeof v === 'bigint' ? formatMoney(v) : formatMoney(parseMoney(v)));
+
+/**
+ * Cuentas por cobrar abiertas con su pendiente, para sumarlas a lo que debe cada persona (RN-P06, D-90).
+ * Columnas: owner_id, contact_id, counterparty_name, due_date, pending.
+ */
+export const openReceivables = sql`(
+  select r.owner_id, r.contact_id, r.counterparty_name, r.due_date,
+         r.amount - coalesce((select sum(p.amount) from receivable_payment p where p.owner_id = r.owner_id and p.receivable_id = r.id and p.status = 'active'), 0.00) as pending
+  from receivable r where r.status = 'open')`;
 
 interface RecRow {
   id: string;
@@ -149,7 +158,7 @@ export async function createReceivable(ctx: Ctx, i: CreateReceivableInput) {
     counterparty = c.name;
   }
   if (!counterparty) throw unprocessable('VALIDATION_ERROR', 'Elige una persona o escribe quién te debe');
-  if (i.categoryId) await assertActiveCategory(ctx, i.categoryId);
+  if (i.categoryId) await assertActiveCategory(ctx, i.categoryId, 'income');
 
   const earnedDate = resolveDate(ctx, i.earnedOn);
   const earnedOn = formatISO(earnedDate);
@@ -249,7 +258,7 @@ export async function collectReceivable(ctx: Ctx, id: string, i: CollectReceivab
     amount: m(amt),
     date: paidOn,
     description: desc.slice(0, 200),
-    categoryId: locked.category_id,
+    categoryId: await usableCategory(ctx, locked.category_id, 'income'), // una cuenta por cobrar no se recategoriza: el cobro no puede quedar bloqueado
     contactId: locked.contact_id,
   });
 
@@ -282,7 +291,9 @@ export async function reverseReceivablePayment(ctx: Ctx, paymentId: string, reas
   if (!p) throw notFound('ReceivablePayment');
   if (p.status !== 'active') throw unprocessable('PAYMENT_ALREADY_REVERSED', 'Este cobro ya fue revertido');
 
-  await reverseOperationCore(ctx, p.operation_id, reason);
+  // Antes de D-87 el ingreso podía revertirse suelto desde Movimientos y dejaba el cobro bloqueado: si ya está revertido, solo se reabre la deuda.
+  const op = await one<{ status: string }>(ctx.trx, sql<{ status: string }>`select status from financial_operation where owner_id = ${ctx.ownerId} and id = ${p.operation_id} for update`);
+  if (op?.status !== 'reversed') await reverseOperationCore(ctx, p.operation_id, reason, undefined, { allowLinked: true });
   await sql`update receivable_payment set status = 'reversed' where owner_id = ${ctx.ownerId} and id = ${paymentId}`.execute(ctx.trx);
   await sql`update receivable set status = 'open' where owner_id = ${ctx.ownerId} and id = ${p.receivable_id} and status = 'paid'`.execute(ctx.trx);
 
