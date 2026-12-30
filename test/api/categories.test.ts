@@ -163,6 +163,17 @@ describe('Listado de movimientos', () => {
     expect(p1.items[0]).toMatchObject({ accountId: w.bcp.id, amount: expect.any(String) });
   });
 
+  it('al filtrar por una categoría salen también sus subcategorías; por una subcategoría, solo ella', async () => {
+    const w = await setup();
+    const sub = (await api.post(w.u.token, '/categories', { name: 'Restaurantes', parentId: w.cat('Comida').id })).body;
+    for (const [d, categoryId] of [['Mercado', w.cat('Comida').id], ['Chifa', sub.id], ['Taxi', w.cat('Transporte').id]]) {
+      expect((await spend(w, { description: d, categoryId })).status).toBe(201);
+    }
+    const by = async (id: string) => (await api.get(w.u.token, `/operations?categoryId=${id}`)).body.items.map((o: any) => o.description).sort();
+    expect(await by(w.cat('Comida').id)).toEqual(['Chifa', 'Mercado']);
+    expect(await by(sub.id)).toEqual(['Chifa']);
+  });
+
   it('eliminar: solo sin subcategorías ni uso; si no, explica por qué (y archivar sigue disponible)', async () => {
     const w = await setup();
     const sub = (await api.post(w.u.token, '/categories', { name: 'Restaurantes', parentId: w.cat('Comida').id })).body;

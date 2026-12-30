@@ -221,7 +221,7 @@ export interface OperationListQuery {
   uncategorized?: boolean; from?: string; to?: string; q?: string; limit: number; offset: number;
 }
 
-/** Movimientos con filtros. «Sin categoría» excluye cobros y devoluciones: no se clasifican como ingreso ganado (RN-CL08). */
+/** Movimientos con filtros. Una categoría incluye sus subcategorías. «Sin categoría» excluye cobros y devoluciones: no se clasifican como ingreso ganado (RN-CL08). */
 export async function listOperations(ctx: Ctx, q: OperationListQuery) {
   const r = await rows<{
     id: string; kind: string; occurred_on: string; description: string; status: string; category_id: string | null; category_name: string | null; contact_id: string | null; concept: string;
@@ -246,7 +246,7 @@ export async function listOperations(ctx: Ctx, q: OperationListQuery) {
     where o.owner_id = ${ctx.ownerId}
       and (${q.status ?? null}::text is null or o.status = ${q.status ?? null})
       and (${q.kind ?? null}::text is null or o.kind = ${q.kind ?? null})
-      and (${q.categoryId ?? null}::uuid is null or o.category_id = ${q.categoryId ?? null})
+      and (${q.categoryId ?? null}::uuid is null or o.category_id = ${q.categoryId ?? null} or c.parent_id = ${q.categoryId ?? null})
       and (${q.from ?? null}::date is null or o.occurred_on >= ${q.from ?? null}::date)
       and (${q.to ?? null}::date is null or o.occurred_on <= ${q.to ?? null}::date)
       and (${q.q ?? null}::text is null or o.description ilike '%' || ${q.q ?? null} || '%')
