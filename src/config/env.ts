@@ -26,6 +26,9 @@ const schema = z
     STORAGE_DIR: z.string().default('.storage'),
     INBOX_DOMAIN: z.string().default('eva.local'),
     CAPTURE_DAILY_LIMIT: z.coerce.number().int().min(1).default(30),
+    // Peticiones por minuto y persona: en total y en las rutas que llaman a la IA.
+    RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(300),
+    RATE_LIMIT_AI_PER_MINUTE: z.coerce.number().int().min(1).default(30),
     // Respaldos: clave opcional AES-256 (64 caracteres hex) y secreto del trabajo programado diario.
     BACKUP_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'Debe ser una clave de 32 bytes en hexadecimal (64 caracteres)').optional(),
     CRON_SECRET: z.string().min(16).optional(),

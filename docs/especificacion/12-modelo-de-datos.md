@@ -48,6 +48,7 @@ SQL de las **Entregas 1 y 2**. Es la **fuente de verdad del esquema** (decisión
 | `0406_receivables.sql` | **Cuentas por cobrar.** `receivable` (`open`/`paid`/`cancelled`) y `receivable_payment` (vinculado 1:1 a `financial_operation`, D-82) |
 | `0407_receivable_reminder.sql` | **Recordatorio de cobros.** `receivable.remind_days_before` (0–30 días antes del vencimiento) |
 | `0408_category_order_kind.sql` | **Categorías.** `category.sort_order` y `category.kind` (`expense`/`income`/`both`) con índice `idx_category_order` (D-83) |
+| `0409_pending_file_deletion.sql` | **Privacidad.** `pending_file_deletion`: archivos de cuentas eliminadas que faltan borrar del almacenamiento |
 
 ## 2. `0001` — extensiones y funciones auxiliares
 

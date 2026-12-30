@@ -135,6 +135,9 @@ Todo opera en planes gratuitos; el único gasto es el dominio (`eva-app.lat`, an
 | Migraciones | En orden, con verificación de hash y ejecución automática al arrancar (`src/main.ts`); **nunca se editan** una vez aplicadas |
 | Auditoría | Tabla `audit_event` (autor, acción, entidad, motivo) |
 | Uso de IA | Tabla `usage_record` con cuota diaria por usuario |
+| Espera a la IA | **Fuera** de la transacción: se lee, se suelta la conexión, se llama al modelo y se abre otra para guardar (`Run` en `application/context.ts`). Una lectura que quedó a medias por un reinicio pasa a `failed` (`INTERRUPTED`) a los 5 minutos y se puede reintentar |
+| Conexiones | Si la base corta una, se registra y se abre otra; el proceso no termina (`infra/db/pool.ts`). Sin conexiones libres en 15 s se responde 503 |
+| Límite de peticiones | Por persona y minuto, en memoria (`http/rate-limit.ts`) |
 | Tarea diaria | `POST /jobs/daily` desde cron-job.org a las 03:00 (Lima) |
 
 Pendiente: aviso automático cuando la API o la tarea diaria fallen (P-22 en [PENDIENTES](../PENDIENTES.md)).

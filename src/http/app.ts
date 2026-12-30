@@ -14,6 +14,7 @@ import { createResendMailer, type Mailer } from '../infra/mail.js';
 import { createResendInbox, type InboundInbox } from '../infra/resend-inbound.js';
 import { bearer, type HttpDeps } from './context.js';
 import { AppError, fromDatabase } from './errors.js';
+import { rateLimit } from './rate-limit.js';
 import { DateError } from '../domain/localDate.js';
 import { MoneyError } from '../domain/money.js';
 import { billingRoutes } from './routes/billing.js';
@@ -95,6 +96,7 @@ export function buildApp({ pool, env, now = () => new Date(), authenticator, log
         ? new AppError(422, 'VALIDATION_ERROR', err.message)
         : fromDatabase(err);
     if (mapped) {
+      if (mapped.code === 'SERVICE_UNAVAILABLE') req.log.error({ err }, 'database unavailable');
       return reply.status(mapped.status).send({ error: { code: mapped.code, message: mapped.message, ...(mapped.details ? { details: mapped.details } : {}), requestId: req.id } });
     }
     const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
@@ -113,9 +115,11 @@ export function buildApp({ pool, env, now = () => new Date(), authenticator, log
     ...(process.env.RENDER_GIT_COMMIT ? { commit: process.env.RENDER_GIT_COMMIT.slice(0, 7) } : {}),
     ...(process.env.RENDER_GIT_BRANCH ? { branch: process.env.RENDER_GIT_BRANCH } : {}),
   }));
+  // Es pública: las comprobaciones simultáneas comparten una sola consulta, así no pueden acaparar las conexiones.
+  let checking: Promise<unknown> | null = null;
   app.get('/readyz', async (_req, reply) => {
     try {
-      await pool.query('select 1');
+      await (checking ??= pool.query('select 1').finally(() => { checking = null; }));
       return { status: 'ready' };
     } catch {
       return reply.status(503).send({ status: 'unavailable' });
@@ -161,6 +165,7 @@ export function buildApp({ pool, env, now = () => new Date(), authenticator, log
       v1.addHook('onRequest', async (req) => {
         req.user = await auth.verify(bearer(req));
       });
+      rateLimit(v1, { perMinute: env.RATE_LIMIT_PER_MINUTE, aiPerMinute: env.RATE_LIMIT_AI_PER_MINUTE, now });
       coreRoutes(v1, deps);
       subscriptionRoutes(v1, deps);
       seatRoutes(v1, deps);

@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import * as backups from '../../application/backups.js';
 import { purgeExpired } from '../../application/capture.js';
-import { purgeDeletedUsers } from '../../application/account.js';
+import { deletePendingFiles, purgeDeletedUsers } from '../../application/account.js';
 import { purgeExpiredExports } from '../../application/exports.js';
 import { todayIn, zoneOr } from '../../domain/localDate.js';
 import { timezoneOf } from '../../application/profile.js';
@@ -94,7 +94,9 @@ export function jobRoutes(root: FastifyInstance, deps: HttpDeps) {
     const idempotencyPurged = (await rows<{ key: string }>(deps.db, sql`delete from idempotency_record where created_at < ${weekAgo}::timestamptz returning key`)).length;
     const exportsExpired = await purgeExpiredExports({ db: deps.db, now: deps.now, files: deps.capture.files });
     const tombstones = await purgeDeletedUsers(deps.db, deps.now());
-    return reply.send({ backups: auto, originalsPurged: purged, originalsPurgeFailed: purgeFailed, idempotencyPurged, exportsExpired, deletedAccountMarksCleared: tombstones });
+    const accountFiles = await deletePendingFiles(deps.db, deps.capture.files);
+    if (accountFiles.pending > 0) req.log.error(accountFiles, 'some files of deleted accounts could not be removed');
+    return reply.send({ backups: auto, originalsPurged: purged, originalsPurgeFailed: purgeFailed, idempotencyPurged, exportsExpired, deletedAccountMarksCleared: tombstones, deletedAccountFiles: accountFiles });
   });
   });
 }

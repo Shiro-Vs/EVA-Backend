@@ -5,7 +5,7 @@ import { notFound, unprocessable } from '../http/errors.js';
 import { audit } from '../infra/audit.js';
 import { ExtractorError, type Analyst } from '../infra/capture/ports.js';
 import { one, rows } from '../infra/db/db.js';
-import { ts, type Ctx } from './context.js';
+import { ts, type Ctx, type Run } from './context.js';
 import { requireOwned } from './operations.js';
 import { cycleCost } from './supplier.js';
 
@@ -163,7 +163,12 @@ export async function buildContext(ctx: Ctx, scope: Scope) {
 
 interface Turn { role: 'user' | 'assistant'; content: string }
 
-async function ask(ctx: Ctx, deps: AnalysisDeps, scope: Scope, question: string, history: Turn[]) {
+type Prepared = Awaited<ReturnType<typeof prepare>>;
+type Answer = Awaited<ReturnType<Analyst['answer']>>;
+
+/** Antes de la IA: comprueba el tope y calcula las cifras. */
+async function prepare(ctx: Ctx, deps: AnalysisDeps, requested: AnalysisScope) {
+  const scope = await normalizeScope(ctx, requested);
   const day = formatISO(ctx.today);
   const used = await one<{ n: string }>(ctx.trx, sql<{ n: string }>`select count(*) as n from usage_record where owner_id = ${ctx.ownerId} and local_day = ${day}`);
   if (Number(used?.n ?? 0) >= deps.dailyLimit) throw unprocessable('AI_LIMIT_REACHED', 'Se alcanzó el tope diario de tareas de IA; reintenta mañana', { limit: deps.dailyLimit });
@@ -176,20 +181,27 @@ async function ask(ctx: Ctx, deps: AnalysisDeps, scope: Scope, question: string,
   if (prev && prev.context.totals.movements > 0) {
     (context as Record<string, unknown>).previousPeriod = { period: prev.context.period, totals: prev.context.totals, byCategory: prev.context.byCategory.slice(0, 10) };
   }
-  let out;
+  return { scope, day, context, coverage };
+}
+
+/** La espera a la IA: fuera de cualquier transacción. */
+async function askAnalyst(deps: AnalysisDeps, p: Prepared, question: string, history: Turn[]): Promise<Answer> {
   try {
-    out = await deps.analyst.answer({ system: SYSTEM, context, history: history.slice(-10), question });
+    return await deps.analyst.answer({ system: SYSTEM, context: p.context, history: history.slice(-10), question });
   } catch (e) {
     const err = e instanceof ExtractorError ? e : new ExtractorError('ANALYST_ERROR', 'Falló el análisis', true);
     throw unprocessable(err.code, err.message, { recoverable: err.recoverable });
   }
-  await sql`insert into usage_record (owner_id, kind, provider, model, tokens_in, tokens_out, retries, cost_estimate, local_day)
-            values (${ctx.ownerId}, 'analysis', ${out.provider}, ${out.model}, ${out.usage.tokensIn}, ${out.usage.tokensOut}, 0, ${out.usage.costEstimate}, ${day})`.execute(ctx.trx);
-  return {
-    answer: out.text, scope: { from: scope.from, to: scope.to, accountIds: scope.accountIds, categoryIds: scope.categoryIds, subscriptionIds: scope.subscriptionIds }, coverage,
-    generatedAt: new Date(ctx.nowMs).toISOString(), provider: out.provider, model: out.model, disclaimer: DISCLAIMER,
-  };
 }
+
+const recordUsage = (ctx: Ctx, p: Prepared, out: Answer) => sql`
+  insert into usage_record (owner_id, kind, provider, model, tokens_in, tokens_out, retries, cost_estimate, local_day)
+  values (${ctx.ownerId}, 'analysis', ${out.provider}, ${out.model}, ${out.usage.tokensIn}, ${out.usage.tokensOut}, 0, ${out.usage.costEstimate}, ${p.day})`.execute(ctx.trx);
+
+const answerView = (ctx: Ctx, { scope, coverage }: Prepared, out: Answer) => ({
+  answer: out.text, scope: { from: scope.from, to: scope.to, accountIds: scope.accountIds, categoryIds: scope.categoryIds, subscriptionIds: scope.subscriptionIds }, coverage,
+  generatedAt: new Date(ctx.nowMs).toISOString(), provider: out.provider, model: out.model, disclaimer: DISCLAIMER,
+});
 
 /** Lo que se enviaría a la IA, sin enviarlo ni gastar cuota: transparencia del alcance elegido. */
 export async function previewContext(ctx: Ctx, scope: AnalysisScope) {
@@ -197,14 +209,19 @@ export async function previewContext(ctx: Ctx, scope: AnalysisScope) {
   return buildContext(ctx, sc);
 }
 
-export async function analyze(ctx: Ctx, deps: AnalysisDeps, i: { scope: AnalysisScope; question: string; save?: boolean }) {
-  const sc = await normalizeScope(ctx, i.scope);
-  const r = await ask(ctx, deps, sc, i.question.trim(), []);
-  if (!i.save) return { id: null, saved: false, question: i.question.trim(), ...r };
-  const req = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`insert into analysis_request (owner_id, scope, question) values (${ctx.ownerId}, ${JSON.stringify(r.scope)}::jsonb, ${i.question.trim()}) returning id`);
-  await sql`insert into analysis_result (owner_id, request_id, answer, coverage, provider, model) values (${ctx.ownerId}, ${req!.id}, ${r.answer}, ${JSON.stringify(r.coverage)}::jsonb, ${r.provider}, ${r.model})`.execute(ctx.trx);
-  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'analysis.save', entityType: 'analysis_request', entityId: req!.id });
-  return { id: req!.id, saved: true, question: i.question.trim(), ...r };
+export async function analyze(run: Run, deps: AnalysisDeps, i: { scope: AnalysisScope; question: string; save?: boolean }) {
+  const question = i.question.trim();
+  const p = await run((ctx) => prepare(ctx, deps, i.scope));
+  const out = await askAnalyst(deps, p, question, []);
+  return run(async (ctx) => {
+    await recordUsage(ctx, p, out);
+    const r = answerView(ctx, p, out);
+    if (!i.save) return { id: null, saved: false, question, ...r };
+    const req = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`insert into analysis_request (owner_id, scope, question) values (${ctx.ownerId}, ${JSON.stringify(r.scope)}::jsonb, ${question}) returning id`);
+    await sql`insert into analysis_result (owner_id, request_id, answer, coverage, provider, model) values (${ctx.ownerId}, ${req!.id}, ${r.answer}, ${JSON.stringify(r.coverage)}::jsonb, ${r.provider}, ${r.model})`.execute(ctx.trx);
+    await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'analysis.save', entityType: 'analysis_request', entityId: req!.id });
+    return { id: req!.id, saved: true, question, ...r };
+  });
 }
 
 interface SavedRow { id: string; scope: unknown; question: string; created_at: unknown; answer: string; coverage: unknown; provider: string; model: string }
@@ -261,22 +278,28 @@ export async function getChat(ctx: Ctx, id: string) {
  * Un turno del chat. Con historial guardado (opt-in) el servidor recuerda los turnos; sin él, el cliente reenvía los turnos
  * que quiera conservar en `history` y el servidor no guarda nada de la conversación.
  */
-export async function sendMessage(ctx: Ctx, deps: AnalysisDeps, id: string, i: { text: string; history?: Turn[] }) {
-  const s = await loadChat(ctx, id, true);
-  const sc = await normalizeScope(ctx, s.scope as AnalysisScope);
-  let history: Turn[];
-  if (s.save_history) {
-    history = (await rows<Turn>(ctx.trx, sql<Turn>`select role, content from chat_message where owner_id = ${ctx.ownerId} and session_id = ${id} order by created_at desc, id desc limit 10`)).reverse();
-  } else history = i.history ?? [];
-  const r = await ask(ctx, deps, sc, i.text.trim(), history);
-  if (s.save_history) {
-    await sql`insert into chat_message (owner_id, session_id, role, content, created_at) values (${ctx.ownerId}, ${id}, 'user', ${i.text.trim()}, clock_timestamp())`.execute(ctx.trx);
-    await sql`insert into chat_message (owner_id, session_id, role, content, created_at) values (${ctx.ownerId}, ${id}, 'assistant', ${r.answer}, clock_timestamp())`.execute(ctx.trx);
-    await sql`update chat_session set updated_at = ${new Date(ctx.nowMs).toISOString()}, title = case when title = '' then ${clean(i.text, 60)} else title end where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
-  } else {
-    await sql`update chat_session set updated_at = ${new Date(ctx.nowMs).toISOString()} where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
-  }
-  return { chatId: id, savedHistory: s.save_history, ...r };
+export async function sendMessage(run: Run, deps: AnalysisDeps, id: string, i: { text: string; history?: Turn[] }) {
+  const text = i.text.trim();
+  const { p, history } = await run(async (ctx) => {
+    const s = await loadChat(ctx, id);
+    const past = s.save_history
+      ? (await rows<Turn>(ctx.trx, sql<Turn>`select role, content from chat_message where owner_id = ${ctx.ownerId} and session_id = ${id} order by created_at desc, id desc limit 10`)).reverse()
+      : i.history ?? [];
+    return { p: await prepare(ctx, deps, s.scope as AnalysisScope), history: past };
+  });
+  const out = await askAnalyst(deps, p, text, history);
+  await run((ctx) => recordUsage(ctx, p, out)); // aparte: la IA ya se usó aunque el chat se haya borrado mientras respondía
+  return run(async (ctx) => {
+    const s = await loadChat(ctx, id, true);
+    if (s.save_history) {
+      await sql`insert into chat_message (owner_id, session_id, role, content, created_at) values (${ctx.ownerId}, ${id}, 'user', ${text}, clock_timestamp())`.execute(ctx.trx);
+      await sql`insert into chat_message (owner_id, session_id, role, content, created_at) values (${ctx.ownerId}, ${id}, 'assistant', ${out.text}, clock_timestamp())`.execute(ctx.trx);
+      await sql`update chat_session set updated_at = ${new Date(ctx.nowMs).toISOString()}, title = case when title = '' then ${clean(i.text, 60)} else title end where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
+    } else {
+      await sql`update chat_session set updated_at = ${new Date(ctx.nowMs).toISOString()} where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
+    }
+    return { chatId: id, savedHistory: s.save_history, ...answerView(ctx, p, out) };
+  });
 }
 
 /** Guarda una conversación iniciada sin historial: persiste los turnos recibidos y activa save_history. */

@@ -1,10 +1,10 @@
 import { sql } from 'kysely';
 import { addDays, formatISO } from '../domain/localDate.js';
-import { ExtractorError, type Analyst } from '../infra/capture/ports.js';
+import { ExtractorError, type Analyst, type AnalyzeInput } from '../infra/capture/ports.js';
 import { one, rows } from '../infra/db/db.js';
 import { buildContext, normalizeScope } from './analysis.js';
 import { listBudgets } from './budgets.js';
-import { ts, type Ctx } from './context.js';
+import { ts, type Ctx, type Run } from './context.js';
 import { summary } from './summary.js';
 
 export interface TipDeps { analyst: Analyst; dailyLimit: number }
@@ -48,19 +48,50 @@ const none = (date: string, reason: Reason) => ({ date, tip: null, reason });
 const selectToday = (ctx: Ctx, day: string) => one<TipRow>(ctx.trx, sql<TipRow>`
   select local_day::text, focus, body, provider, created_at from daily_tip where owner_id = ${ctx.ownerId} and local_day = ${day}`);
 
+/** Consejos que se están generando: dos aperturas a la vez de la app esperan el mismo, en vez de pedir dos a la IA. */
+const inFlight = new Map<string, Promise<Awaited<ReturnType<typeof makeTip>>>>();
+
 /** Consejo de hoy: si ya existe se devuelve; si no, se genera una sola vez por día (consume 1 tarea de IA). */
-export async function todayTip(ctx: Ctx, deps: TipDeps) {
+export function todayTip(run: Run, deps: TipDeps, ownerId: string) {
+  const running = inFlight.get(ownerId);
+  if (running) return running;
+  const made = makeTip(run, deps).finally(() => { inFlight.delete(ownerId); });
+  inFlight.set(ownerId, made);
+  return made;
+}
+
+async function makeTip(run: Run, deps: TipDeps) {
+  const p = await run((ctx) => prepareTip(ctx, deps));
+  if ('done' in p) return p.done;
+  const { day, focus } = p;
+  let out: Awaited<ReturnType<Analyst['answer']>>;
+  try {
+    out = await deps.analyst.answer(p.ask);
+  } catch (e) {
+    const err = e instanceof ExtractorError ? e : null;
+    return none(day, err?.code === 'ANALYST_UNAVAILABLE' ? 'AI_UNAVAILABLE' : 'AI_ERROR');
+  }
+  const text = out.text.replace(/\s+/g, ' ').trim().slice(0, 600);
+  return run(async (ctx) => {
+    await sql`insert into usage_record (owner_id, kind, provider, model, tokens_in, tokens_out, retries, cost_estimate, local_day)
+              values (${ctx.ownerId}, 'tip', ${out.provider}, ${out.model}, ${out.usage.tokensIn}, ${out.usage.tokensOut}, 0, ${out.usage.costEstimate}, ${day})`.execute(ctx.trx);
+    await sql`insert into daily_tip (owner_id, local_day, focus, body, provider, model) values (${ctx.ownerId}, ${day}, ${focus.id}, ${text}, ${out.provider}, ${out.model}) on conflict do nothing`.execute(ctx.trx);
+    return { date: day, tip: view((await selectToday(ctx, day))!) };
+  });
+}
+
+/** Antes de la IA: devuelve el consejo guardado (o por qué no hay) o las cifras con las que pedirlo. */
+async function prepareTip(ctx: Ctx, deps: TipDeps) {
   const day = formatISO(ctx.today);
-  await sql`select pg_advisory_xact_lock(hashtext(${`tip:${ctx.ownerId}:${day}`}))`.execute(ctx.trx);
   const have = await selectToday(ctx, day);
-  if (have) return { date: day, tip: view(have) };
-  if (deps.analyst.provider === 'none') return none(day, 'AI_UNAVAILABLE');
+  if (have) return { done: { date: day, tip: view(have) } };
+  if (deps.analyst.provider === 'none') return { done: none(day, 'AI_UNAVAILABLE') };
 
   const used = await one<{ n: string }>(ctx.trx, sql<{ n: string }>`select count(*) as n from usage_record where owner_id = ${ctx.ownerId} and local_day = ${day}`);
-  if (Number(used?.n ?? 0) >= deps.dailyLimit) return none(day, 'AI_LIMIT_REACHED');
+  if (Number(used?.n ?? 0) >= deps.dailyLimit) return { done: none(day, 'AI_LIMIT_REACHED') };
 
   const cur = await buildContext(ctx, await normalizeScope(ctx, { from: formatISO(addDays(ctx.today, -29)), to: day }));
-  if (cur.context.totals.movements < 5) return none(day, 'NOT_ENOUGH_DATA');
+  if (cur.context.totals.movements < 5) return { done: none(day, 'NOT_ENOUGH_DATA') };
   const prev = await buildContext(ctx, await normalizeScope(ctx, { from: formatISO(addDays(ctx.today, -59)), to: formatISO(addDays(ctx.today, -30)) }));
   const sum = await summary(ctx);
   const budgets = (await listBudgets(ctx)).map((b) => ({ name: b.name, period: b.period, limit: b.current.limit, spent: b.current.spent, remaining: b.current.remaining, percent: b.current.percent, exceeded: b.current.exceeded }));
@@ -77,21 +108,11 @@ export async function todayTip(ctx: Ctx, deps: TipDeps) {
     subscriptions: sum.subscriptions,
     balance: sum.balance,
   };
-  let out;
-  try {
-    out = await deps.analyst.answer({
-      system: SYSTEM, context: data, history: [],
-      question: `ENFOQUE DE HOY: ${focus.label} — ${focus.hint}.\n${past.length ? `CONSEJOS DE LOS ÚLTIMOS DÍAS (no los repitas):\n${past.map((p) => `- ${p.body}`).join('\n')}\n` : ''}Escribe el consejo de hoy.`,
-    });
-  } catch (e) {
-    const err = e instanceof ExtractorError ? e : null;
-    return none(day, err?.code === 'ANALYST_UNAVAILABLE' ? 'AI_UNAVAILABLE' : 'AI_ERROR');
-  }
-  const text = out.text.replace(/\s+/g, ' ').trim().slice(0, 600);
-  await sql`insert into usage_record (owner_id, kind, provider, model, tokens_in, tokens_out, retries, cost_estimate, local_day)
-            values (${ctx.ownerId}, 'tip', ${out.provider}, ${out.model}, ${out.usage.tokensIn}, ${out.usage.tokensOut}, 0, ${out.usage.costEstimate}, ${day})`.execute(ctx.trx);
-  await sql`insert into daily_tip (owner_id, local_day, focus, body, provider, model) values (${ctx.ownerId}, ${day}, ${focus.id}, ${text}, ${out.provider}, ${out.model}) on conflict do nothing`.execute(ctx.trx);
-  return { date: day, tip: view((await selectToday(ctx, day))!) };
+  const ask: AnalyzeInput = {
+    system: SYSTEM, context: data, history: [],
+    question: `ENFOQUE DE HOY: ${focus.label} — ${focus.hint}.\n${past.length ? `CONSEJOS DE LOS ÚLTIMOS DÍAS (no los repitas):\n${past.map((x) => `- ${x.body}`).join('\n')}\n` : ''}Escribe el consejo de hoy.`,
+  };
+  return { day, focus, ask };
 }
 
 /** Consejos de los últimos días (para volver a leer uno anterior). */
