@@ -47,8 +47,9 @@ export async function previewDeletion(ctx: Ctx) {
 /**
  * Elimina TODOS los datos del usuario y su perfil. Las tablas inmutables (asientos, bitácora, informes) se desprotegen solo
  * dentro de esta transacción y se vuelven a proteger antes de confirmar. Queda únicamente el identificador, sin datos personales.
+ * Los archivos solo se anotan: `deletePendingFiles` los borra cuando esto ya está confirmado (un archivo borrado no se puede recuperar).
  */
-export async function deleteAccount(ctx: Ctx, deps: { files: FileStore }, i: { previewToken: string; confirm: string }) {
+export async function deleteAccount(ctx: Ctx, i: { previewToken: string; confirm: string }) {
   if (i.confirm.trim().toUpperCase() !== DELETE_PHRASE) throw unprocessable('CONFIRMATION_MISMATCH', `Escribe exactamente «${DELETE_PHRASE}» para confirmar`);
   const { cat, tables } = await counts(ctx);
   const total = Object.values(tables).reduce((s, n) => s + n, 0);
@@ -56,7 +57,7 @@ export async function deleteAccount(ctx: Ctx, deps: { files: FileStore }, i: { p
 
   await sql`select pg_advisory_xact_lock(hashtextextended(${`${ctx.ownerId}:delete`}, 0))`.execute(ctx.trx);
   const keys = await fileKeys(ctx);
-  for (const k of keys) await deps.files.delete(k);
+  for (const k of keys) await sql`insert into pending_file_deletion (file_key) values (${k}) on conflict do nothing`.execute(ctx.trx);
 
   const PROTECTED: Array<[string, string]> = [['account_entry', 'account_entry_immutable'], ['audit_event', 'audit_event_immutable'], ['report_snapshot', 'report_snapshot_no_change']];
   for (const [t, trg] of PROTECTED) await sql`alter table ${q(t)} disable trigger ${q(trg)}`.execute(ctx.trx);
@@ -66,6 +67,23 @@ export async function deleteAccount(ctx: Ctx, deps: { files: FileStore }, i: { p
   await sql`set constraints all immediate`.execute(ctx.trx);
   for (const [t, trg] of PROTECTED) await sql`alter table ${q(t)} enable trigger ${q(trg)}`.execute(ctx.trx);
   return { deleted: true, rows: total, files: keys.length };
+}
+
+/** Borra los archivos anotados por `deleteAccount`. Los que fallen quedan anotados para el trabajo diario. */
+export async function deletePendingFiles(db: DB, files: FileStore, ownerId?: string) {
+  const due = await rows<{ file_key: string }>(db, sql<{ file_key: string }>`
+    select file_key from pending_file_deletion where ${ownerId ? sql`starts_with(file_key, ${`${ownerId}/`})` : sql`true`} order by created_at, file_key limit 1000`);
+  let deleted = 0;
+  let failed = 0;
+  // De diez en diez; si un grupo falla se para, para no esperar una y otra vez a un almacenamiento caído.
+  for (let k = 0; k < due.length && failed === 0; k += 10) {
+    const results = await Promise.allSettled(due.slice(k, k + 10).map(async ({ file_key }) => {
+      await files.delete(file_key);
+      await sql`delete from pending_file_deletion where file_key = ${file_key}`.execute(db);
+    }));
+    for (const r of results) if (r.status === 'fulfilled') deleted++; else failed++;
+  }
+  return { deleted, pending: due.length - deleted };
 }
 
 /** El identificador de una cuenta eliminada se conserva unos días (lo que dura un token) y luego se borra. */

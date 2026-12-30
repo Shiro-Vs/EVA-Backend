@@ -11,7 +11,7 @@ import * as recurring from '../../application/recurring.js';
 import * as operations from '../../application/operations.js';
 import * as receivables from '../../application/receivables.js';
 import * as smartCategory from '../../application/smartCategory.js';
-import { ifMatch, parse, withCtx, withIdempotency, type HttpDeps } from '../context.js';
+import { ifMatch, parse, runner, withCtx, withIdempotency, type HttpDeps } from '../context.js';
 import * as s from '../schemas.js';
 
 const idParam = z.object({ id: s.uuid });
@@ -324,9 +324,9 @@ export function financeRoutes(app: FastifyInstance, deps: HttpDeps) {
     const { id } = parse(idParam, req.params);
     return withCtx(deps, req, (ctx) => categories.restoreCategory(ctx, id));
   });
-  app.post('/categories/suggest', async (req) => {
+  app.post('/categories/suggest', { config: { ai: true } }, async (req) => {
     const body = parse(s.smartCategorySuggest, req.body);
-    return withCtx(deps, req, (ctx) => smartCategory.suggestSmartCategories(ctx, body, deps.analyst));
+    return smartCategory.suggestSmartCategories(runner(deps, req), body, deps.analyst);
   });
   app.post('/categories/reorder', async (req) => {
     const body = parse(s.categoryReorder, req.body);

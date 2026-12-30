@@ -10,7 +10,7 @@ import { ExtractorError, type Extractor, type FileStore } from '../infra/capture
 import { one, rows } from '../infra/db/db.js';
 import { checkPreviewToken, makePreviewToken } from '../infra/preview.js';
 import { assertActiveCategory, usableCategory } from './categories.js';
-import { ts, type Ctx } from './context.js';
+import { ts, type Ctx, type Run } from './context.js';
 import type { Deduction } from './goals.js';
 import { createOperation, getOperation, requireOwned, reverseOperationCore } from './operations.js';
 
@@ -145,84 +145,133 @@ async function loadDoc(ctx: Ctx, id: string, lock = false) {
   return d;
 }
 
-/** Recibe un documento. Una reentrega exacta no crea nada nuevo (RN-DU01). Con `process` la extracción corre en la misma petición. */
-export async function ingest(ctx: Ctx, deps: CaptureDeps, i: IngestInput) {
+/** Una lectura tarda como mucho unos tres minutos: si sigue «en curso» pasado este tiempo, el servidor se reinició a mitad. */
+const STUCK_AFTER = '5 minutes';
+
+/** Deja como fallidas (y por tanto reintentables) las lecturas que quedaron a medias por un reinicio. */
+async function releaseStuck(ctx: Ctx) {
+  await sql`update source_document set status = 'failed', error_code = 'INTERRUPTED', error_detail = 'La lectura se interrumpió. Puedes reintentarla.'
+            where owner_id = ${ctx.ownerId} and status = 'received' and updated_at < now() - ${STUCK_AFTER}::interval`.execute(ctx.trx);
+}
+
+/** Recibe un documento y lo lee en la misma petición. Una reentrega exacta no crea nada nuevo (RN-DU01). */
+export async function ingest(run: Run, deps: CaptureDeps, i: IngestInput) {
   const size = i.bytes?.length ?? 0;
   if (size > deps.maxBytes) throw unprocessable('FILE_TOO_LARGE', `El archivo supera el máximo de ${Math.floor(deps.maxBytes / 1048576)} MB`);
   if (size === 0 && !(i.text && i.text.trim())) throw unprocessable('EMPTY_DOCUMENT', 'No hay contenido que analizar');
   const hash = contentHash({ bytes: i.bytes, text: i.text, subject: i.subject });
-  const existing = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
-    select id from source_document where owner_id = ${ctx.ownerId} and (content_hash = ${hash} or (${i.messageId ?? null}::text is not null and message_id = ${i.messageId ?? null}))`);
-  if (existing) return { duplicate: true as const, ...(await getDocument(ctx, existing.id)) };
-
+  const findExisting = async (ctx: Ctx) => {
+    const existing = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
+      select id from source_document where owner_id = ${ctx.ownerId} and (content_hash = ${hash} or (${i.messageId ?? null}::text is not null and message_id = ${i.messageId ?? null}))`);
+    return existing ? { duplicate: true as const, ...(await getDocument(ctx, existing.id)) } : null;
+  };
   const id = randomUUID();
-  const fileKey = size > 0 ? `${ctx.ownerId}/${id}` : null;
+  const before = await run(async (ctx) => ({ ownerId: ctx.ownerId, duplicate: await findExisting(ctx) }));
+  if (before.duplicate) return before.duplicate;
+
+  const fileKey = size > 0 ? `${before.ownerId}/${id}` : null;
   if (fileKey) await deps.files.put(fileKey, i.bytes!);
-  await sql`
-    insert into source_document (id, owner_id, origin, content_hash, message_id, sender, subject, mime, filename, size_bytes, file_key, body_text, received_at)
-    values (${id}, ${ctx.ownerId}, ${i.origin}, ${hash}, ${i.messageId ?? null}, ${i.sender?.trim() || null}, ${i.subject?.trim() || null}, ${i.mime}, ${i.filename ?? null}, ${size}, ${fileKey}, ${i.text ?? null}, ${new Date(ctx.nowMs).toISOString()})`.execute(ctx.trx);
-  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'capture.receive', entityType: 'source_document', entityId: id, changes: { origin: i.origin, size } });
-  await processDocument(ctx, deps, id);
-  return { duplicate: false as const, ...(await getDocument(ctx, id)) };
+  const dropFile = async () => { if (fileKey) await deps.files.delete(fileKey).catch(() => undefined); };
+
+  let received: { duplicate: Awaited<ReturnType<typeof findExisting>>; job: Reading | null };
+  try {
+    received = await run(async (ctx) => {
+      const created = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
+        insert into source_document (id, owner_id, origin, content_hash, message_id, sender, subject, mime, filename, size_bytes, file_key, body_text, received_at)
+        values (${id}, ${ctx.ownerId}, ${i.origin}, ${hash}, ${i.messageId ?? null}, ${i.sender?.trim() || null}, ${i.subject?.trim() || null}, ${i.mime}, ${i.filename ?? null}, ${size}, ${fileKey}, ${i.text ?? null}, ${new Date(ctx.nowMs).toISOString()})
+        on conflict do nothing returning id`);
+      if (!created) return { duplicate: await findExisting(ctx), job: null }; // el mismo documento llegó dos veces a la vez
+      await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'capture.receive', entityType: 'source_document', entityId: id, changes: { origin: i.origin, size } });
+      return { duplicate: null, job: await startReading(ctx, deps, id) };
+    });
+  } catch (e) {
+    await dropFile(); // el documento no quedó registrado: su archivo tampoco
+    throw e;
+  }
+  if (received.duplicate) { await dropFile(); return received.duplicate; }
+  if (received.job) await read(run, deps, received.job, i.bytes ?? null);
+  return { duplicate: false as const, ...(await run((ctx) => getDocument(ctx, id))) };
 }
 
 async function markFailed(ctx: Ctx, id: string, code: string, detail: string) {
   await sql`update source_document set status = 'failed', error_code = ${code}, error_detail = ${detail} where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
 }
 
-/** Extrae y crea propuestas. Nunca modifica dinero. Un fallo deja el documento en `failed` y recuperable (07 §6.6). */
-export async function processDocument(ctx: Ctx, deps: CaptureDeps, id: string) {
-  const d = await loadDoc(ctx, id, true);
-  if (!['received', 'failed'].includes(d.status)) throw unprocessable('DOCUMENT_NOT_PROCESSABLE', 'El documento ya fue procesado');
-  await sql`update source_document set attempts = attempts + 1, status = 'received', error_code = null, error_detail = null where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
+/** Una lectura en curso. `attempt` la identifica: si otra más nueva la sustituyó, su resultado se ignora. */
+interface Reading { doc: DocRow; attempt: number; day: string }
 
+/** Toma el documento para leerlo (queda en `received`); null si ya no queda cuota de IA hoy. */
+async function startReading(ctx: Ctx, deps: CaptureDeps, id: string): Promise<Reading | null> {
+  const d = await loadDoc(ctx, id, true);
+  await sql`update source_document set attempts = attempts + 1, status = 'received', error_code = null, error_detail = null where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
   const day = formatISO(ctx.today);
   const used = await one<{ n: string }>(ctx.trx, sql<{ n: string }>`select count(*) as n from usage_record where owner_id = ${ctx.ownerId} and local_day = ${day}`);
   if (Number(used?.n ?? 0) >= deps.dailyLimit) {
     await markFailed(ctx, id, 'AI_LIMIT_REACHED', 'Se alcanzó el tope diario de tareas de IA; reintenta mañana o registra a mano');
-    return;
+    return null;
   }
-  let bytes: Buffer | null = null;
-  if (d.file_key) bytes = await deps.files.get(d.file_key);
+  return { doc: d, attempt: d.attempts + 1, day };
+}
 
+type Extracted = Awaited<ReturnType<Extractor['extract']>>;
+
+/** Extrae y crea propuestas. Nunca modifica dinero. Un fallo deja el documento en `failed` y recuperable (07 §6.6). */
+async function read(run: Run, deps: CaptureDeps, job: Reading, content: Buffer | null) {
+  const d = job.doc;
+  try {
+    const bytes = content ?? (d.file_key ? await deps.files.get(d.file_key) : null);
+    let out: Extracted | ExtractorError;
+    try {
+      out = await deps.extractor.extract({ mime: d.mime, text: d.body_text, bytes, sender: d.sender, subject: d.subject, today: job.day });
+    } catch (e) {
+      out = e instanceof ExtractorError ? e : new ExtractorError('EXTRACTOR_ERROR', 'Falló la extracción', true);
+    }
+    await run((ctx) => saveReading(ctx, deps, job, out));
+  } catch (e) {
+    // Fallo inesperado (almacenamiento o base): el documento no puede quedarse «en curso».
+    await run(async (ctx) => { if (await ownsReading(ctx, job)) await markFailed(ctx, d.id, 'EXTRACTOR_ERROR', 'No se pudo completar la lectura. Puedes reintentarla.'); }).catch(() => undefined);
+    throw e;
+  }
+}
+
+/** ¿Sigue siendo esta la última lectura del documento? Lo deja bloqueado hasta terminar la transacción. */
+async function ownsReading(ctx: Ctx, job: Reading) {
+  const now = await loadDoc(ctx, job.doc.id, true);
+  return now.attempts === job.attempt && ['received', 'failed'].includes(now.status);
+}
+
+async function saveReading(ctx: Ctx, deps: CaptureDeps, job: Reading, out: Extracted | ExtractorError) {
+  const id = job.doc.id;
+  const mine = await ownsReading(ctx, job);
   const log = (status: 'ok' | 'failed', o: { code?: string; raw?: unknown; usage?: { tokensIn: number; tokensOut: number; costEstimate: number }; provider?: string; model?: string }) =>
     sql`insert into extraction_run (owner_id, document_id, status, provider, model, tokens_in, tokens_out, cost_estimate, error_code, raw)
         values (${ctx.ownerId}, ${id}, ${status}, ${o.provider ?? deps.extractor.provider}, ${o.model ?? deps.extractor.model}, ${o.usage?.tokensIn ?? 0}, ${o.usage?.tokensOut ?? 0}, ${o.usage?.costEstimate ?? 0}, ${o.code ?? null}, ${o.raw === undefined ? null : JSON.stringify(o.raw)}::jsonb)`.execute(ctx.trx);
-  const consume = (o: { usage: { tokensIn: number; tokensOut: number; costEstimate: number }; provider: string; model: string }) =>
-    sql`insert into usage_record (owner_id, kind, provider, model, tokens_in, tokens_out, retries, cost_estimate, local_day)
-        values (${ctx.ownerId}, 'extraction', ${o.provider}, ${o.model}, ${o.usage.tokensIn}, ${o.usage.tokensOut}, ${d.attempts}, ${o.usage.costEstimate}, ${day})`.execute(ctx.trx);
 
-  let out;
-  try {
-    out = await deps.extractor.extract({ mime: d.mime, text: d.body_text, bytes, sender: d.sender, subject: d.subject, today: day });
-  } catch (e) {
-    const err = e instanceof ExtractorError ? e : new ExtractorError('EXTRACTOR_ERROR', 'Falló la extracción', true);
-    await log('failed', { code: err.code });
-    await markFailed(ctx, id, err.code, err.message);
+  if (out instanceof ExtractorError) {
+    await log('failed', { code: out.code });
+    if (mine) await markFailed(ctx, id, out.code, out.message);
     return;
   }
-  await consume(out);
+  // La IA ya se usó: cuenta para el tope aunque el resultado no sirva.
+  await sql`insert into usage_record (owner_id, kind, provider, model, tokens_in, tokens_out, retries, cost_estimate, local_day)
+        values (${ctx.ownerId}, 'extraction', ${out.provider}, ${out.model}, ${out.usage.tokensIn}, ${out.usage.tokensOut}, ${job.attempt - 1}, ${out.usage.costEstimate}, ${job.day})`.execute(ctx.trx);
   const parsed = extractionSchema.safeParse(out.raw);
   if (!parsed.success) {
     await log('failed', { code: 'EXTRACTION_INVALID', raw: { issues: parsed.error.issues.slice(0, 10).map((x) => `${x.path.join('.')}: ${x.message}`) }, usage: out.usage, provider: out.provider, model: out.model });
-    await markFailed(ctx, id, 'EXTRACTION_INVALID', 'El resultado de la IA no cumple el formato esperado; registra a mano o reintenta');
+    if (mine) await markFailed(ctx, id, 'EXTRACTION_INVALID', 'El resultado de la IA no cumple el formato esperado; registra a mano o reintenta');
     return;
   }
   await log('ok', { raw: parsed.data, usage: out.usage, provider: out.provider, model: out.model });
+  if (!mine) return;
   const x = parsed.data;
+  const setStatus = (status: string) => sql`update source_document set status = ${status}, error_code = null, error_detail = null where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
   // Resumen, cronograma o estado de cuenta de un préstamo: espera a que el usuario lo asocie a un préstamo (RN-B02).
-  if (x.loan && KIND_OF_DOCTYPE[x.documentType]) {
-    await sql`update source_document set status = 'loan_document' where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
-    return;
-  }
-  if (!x.isTransaction || x.movements.length === 0) {
-    await sql`update source_document set status = 'no_transaction' where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
-    return;
-  }
-  const rule = await matchSenderRule(ctx, d.sender);
+  if (x.loan && KIND_OF_DOCTYPE[x.documentType]) { await setStatus('loan_document'); return; }
+  if (!x.isTransaction || x.movements.length === 0) { await setStatus('no_transaction'); return; }
+  const rule = await matchSenderRule(ctx, job.doc.sender);
   const defAccount = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`select id from account where owner_id = ${ctx.ownerId} and is_default and status = 'active'`);
   for (const mv of x.movements) await createProposal(ctx, id, mv, x.confidence, x.warnings, { accountId: rule?.account_id ?? defAccount?.id ?? null, categoryId: rule?.category_id ?? null, contactId: rule?.contact_id ?? null });
-  await sql`update source_document set status = 'proposed' where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
+  await setStatus('proposed');
 }
 
 async function createProposal(ctx: Ctx, docId: string, mv: ExtractedMovement, confidence: number, warnings: string[], pre: { accountId: string | null; categoryId: string | null; contactId: string | null }) {
@@ -239,6 +288,7 @@ async function createProposal(ctx: Ctx, docId: string, mv: ExtractedMovement, co
 }
 
 export async function getDocument(ctx: Ctx, id: string) {
+  await releaseStuck(ctx);
   const d = await loadDoc(ctx, id);
   const runs = await rows<{ status: string; provider: string; model: string; tokens_in: number; tokens_out: number; error_code: string | null; created_at: unknown }>(ctx.trx, sql`
     select status, provider, model, tokens_in, tokens_out, error_code, created_at from extraction_run where owner_id = ${ctx.ownerId} and document_id = ${id} order by created_at, id`);
@@ -251,15 +301,20 @@ export async function getDocument(ctx: Ctx, id: string) {
 }
 
 export async function listDocuments(ctx: Ctx, status?: string) {
+  await releaseStuck(ctx);
   const r = await rows<DocRow>(ctx.trx, sql<DocRow>`${docSel} where owner_id = ${ctx.ownerId} and (${status ?? null}::text is null or status = ${status ?? null}) order by received_at desc, id limit 200`);
   return r.map(docView);
 }
 
-export async function retryDocument(ctx: Ctx, deps: CaptureDeps, id: string) {
-  const d = await loadDoc(ctx, id, true);
-  if (d.status !== 'failed') throw unprocessable('DOCUMENT_NOT_FAILED', 'Solo se reintenta un documento fallido');
-  await processDocument(ctx, deps, id);
-  return getDocument(ctx, id);
+export async function retryDocument(run: Run, deps: CaptureDeps, id: string) {
+  const job = await run(async (ctx) => {
+    await releaseStuck(ctx);
+    const d = await loadDoc(ctx, id, true);
+    if (d.status !== 'failed') throw unprocessable('DOCUMENT_NOT_FAILED', 'Solo se reintenta un documento fallido');
+    return startReading(ctx, deps, id);
+  });
+  if (job) await read(run, deps, job, null);
+  return run((ctx) => getDocument(ctx, id));
 }
 
 export async function discardDocument(ctx: Ctx, id: string) {

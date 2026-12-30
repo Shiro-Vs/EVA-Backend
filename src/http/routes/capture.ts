@@ -1,11 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import * as capture from '../../application/capture.js';
+import type { Run } from '../../application/context.js';
 import { todayIn, zoneOr } from '../../domain/localDate.js';
 import { timezoneOf } from '../../application/profile.js';
 import { inTx } from '../../infra/db/db.js';
 import { AppError } from '../errors.js';
-import { buildCtx, ifMatch, parse, withCtx, withIdempotency, type HttpDeps } from '../context.js';
+import { buildCtx, ifMatch, parse, runner, withCtx, withIdempotency, type HttpDeps } from '../context.js';
 import * as s from '../schemas.js';
 import { htmlToText, verifySvix, type ReceivedEvent } from '../../infra/resend-inbound.js';
 
@@ -29,14 +30,14 @@ export function captureRoutes(app: FastifyInstance, deps: HttpDeps) {
   app.post('/capture/inbox-address/revoke', async (req) => withCtx(deps, req, (ctx) => capture.revokeInboxAddress(ctx)));
 
   // ---------- Documentos ----------
-  app.post('/capture/documents', async (req, reply) => {
+  app.post('/capture/documents', { config: { ai: true } }, async (req, reply) => {
     const b = parse(s.captureDocumentCreate, req.body);
     const mime = b.mime ?? MIME_OF[b.origin];
     if (!ALLOWED.test(mime)) throw new AppError(422, 'UNSUPPORTED_MIME', 'Formato no admitido: usa imagen (JPG, PNG, WEBP, HEIC), PDF o texto');
     if (b.origin === 'photo' && !mime.startsWith('image/')) throw new AppError(422, 'UNSUPPORTED_MIME', 'Una foto debe ser una imagen');
     if (b.origin === 'pdf' && mime !== 'application/pdf') throw new AppError(422, 'UNSUPPORTED_MIME', 'Un PDF debe ser application/pdf');
     const bytes = b.contentBase64 ? decode(b.contentBase64) : null;
-    const out = await withCtx(deps, req, (ctx) => capture.ingest(ctx, cd(), { origin: b.origin, mime, filename: b.filename, bytes, text: b.text, subject: b.subject, sender: b.sender }));
+    const out = await capture.ingest(runner(deps, req), cd(), { origin: b.origin, mime, filename: b.filename, bytes, text: b.text, subject: b.subject, sender: b.sender });
     return reply.status(out.duplicate ? 200 : 201).send(out);
   });
   app.get('/capture/documents', async (req) => {
@@ -52,9 +53,9 @@ export function captureRoutes(app: FastifyInstance, deps: HttpDeps) {
     const f = await withCtx(deps, req, (ctx) => capture.readFile(ctx, cd(), id));
     return reply.header('content-type', f.mime).header('cache-control', 'private, no-store').header('content-disposition', `inline; filename="${(f.filename ?? 'documento').replace(/[^\w.\- ]/g, '_')}"`).send(f.bytes);
   });
-  app.post('/capture/documents/:id/retry', async (req) => {
+  app.post('/capture/documents/:id/retry', { config: { ai: true } }, async (req) => {
     const { id } = parse(idParam, req.params);
-    return withCtx(deps, req, (ctx) => capture.retryDocument(ctx, cd(), id));
+    return capture.retryDocument(runner(deps, req), cd(), id);
   });
   app.post('/capture/documents/:id/discard', async (req) => {
     const { id } = parse(idParam, req.params);
@@ -149,17 +150,16 @@ interface InboundMail { to: string; from?: string; subject?: string; text?: stri
 
 /** Procesa un correo ya normalizado: resuelve al dueño por la dirección de recepción y lo manda a la captura. Un proveedor nuevo solo tiene que traducir su aviso a este formato. */
 async function ingestInbound(deps: HttpDeps, b: InboundMail) {
-  const out = await inTx(deps.db, async (trx) => {
-    const ownerId = await capture.ownerOfAddress(trx, b.to);
-    if (!ownerId) return null; // dirección desconocida o revocada: se descarta en silencio (no revela cuáles existen)
-    const ctx = { trx, ownerId, actorId: ownerId, today: todayIn(zoneOr(await timezoneOf(trx, ownerId), deps.timeZone), deps.now()), nowMs: deps.now().getTime(), previewSecret: deps.previewSecret };
-    const att = b.attachments?.find((a) => ALLOWED.test(a.mime) && !a.mime.startsWith('text/'));
-    const bytes = att ? decode(att.contentBase64) : null;
-    if (!bytes && !(b.text && b.text.trim())) return { accepted: false as const };
-    const doc = await capture.ingest(ctx, deps.capture, { origin: 'email', mime: att?.mime ?? 'text/plain', filename: att?.filename, bytes, text: b.text, subject: b.subject, sender: b.from, messageId: b.messageId });
-    return { accepted: true as const, documentId: doc.id, duplicate: doc.duplicate };
-  });
-  return out ?? { accepted: false as const };
+  const ownerId = await inTx(deps.db, (trx) => capture.ownerOfAddress(trx, b.to));
+  if (!ownerId) return { accepted: false as const }; // dirección desconocida o revocada: se descarta en silencio (no revela cuáles existen)
+  const run: Run = (fn) => inTx(deps.db, async (trx) => fn({
+    trx, ownerId, actorId: ownerId, today: todayIn(zoneOr(await timezoneOf(trx, ownerId), deps.timeZone), deps.now()), nowMs: deps.now().getTime(), previewSecret: deps.previewSecret,
+  }));
+  const att = b.attachments?.find((a) => ALLOWED.test(a.mime) && !a.mime.startsWith('text/'));
+  const bytes = att ? decode(att.contentBase64) : null;
+  if (!bytes && !(b.text && b.text.trim())) return { accepted: false as const };
+  const doc = await capture.ingest(run, deps.capture, { origin: 'email', mime: att?.mime ?? 'text/plain', filename: att?.filename, bytes, text: b.text, subject: b.subject, sender: b.from, messageId: b.messageId });
+  return { accepted: true as const, documentId: doc.id, duplicate: doc.duplicate };
 }
 
 /** «Yape <notificaciones@yape.pe>» → «notificaciones@yape.pe» (minúsculas). */
@@ -174,7 +174,8 @@ export function inboundRoutes(app: FastifyInstance, deps: HttpDeps) {
   // Se necesita el cuerpo CRUDO para comprobar la firma, por eso este parser solo vale dentro de esta ruta.
   void app.register(async (scope) => {
     scope.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => done(null, body));
-    scope.post('/webhooks/resend', async (req, reply) => {
+    // El aviso solo trae metadatos y se lee antes de comprobar la firma: no se admite un cuerpo grande.
+    scope.post('/webhooks/resend', { bodyLimit: 1_048_576 }, async (req, reply) => {
       const { secret, inbox } = deps.inbound;
       if (!secret || !inbox) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Route not found', requestId: req.id } });
       const raw = typeof req.body === 'string' ? req.body : '';

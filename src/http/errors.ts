@@ -40,6 +40,10 @@ const DB_TO_API: Record<string, string> = {
   ALLOCATION_EXCEEDS_OBLIGATION: 'OVER_ALLOCATION',
 };
 
+// La base no está disponible o no quedan conexiones libres: es pasajero, no un fallo de la petición.
+const UNAVAILABLE_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', '57P01', '57P02', '57P03', '53300', '08000', '08003', '08006']);
+const UNAVAILABLE_MESSAGES = /^(timeout exceeded when trying to connect|Connection terminated)/;
+
 /** Traduce errores de PostgreSQL a errores de API; devuelve null si no corresponde. */
 export function fromDatabase(err: unknown): AppError | null {
   const e = err as { code?: string; message?: string; constraint?: string };
@@ -53,6 +57,7 @@ export function fromDatabase(err: unknown): AppError | null {
   if (e.code === '22003') return new AppError(422, 'VALIDATION_ERROR', 'El importe o número es demasiado grande');
   // Carácter nulo u otro byte que PostgreSQL no admite en texto ni en JSON.
   if (e.code === '22021' || e.code === '22P05') return new AppError(422, 'VALIDATION_ERROR', 'El texto contiene caracteres no permitidos');
+  if ((e.code && UNAVAILABLE_CODES.has(e.code)) || UNAVAILABLE_MESSAGES.test(e.message)) return new AppError(503, 'SERVICE_UNAVAILABLE', 'El servidor está ocupado en este momento. Vuelve a intentarlo en un momento.');
   if (e.code === '23P01') return new AppError(409, 'CONCURRENT_UPDATE', 'Conflicting concurrent change; retry');
   if (e.code === '40001' || e.code === '40P01') return new AppError(409, 'CONCURRENT_UPDATE', 'Conflicting concurrent change; retry');
   return null;

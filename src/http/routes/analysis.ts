@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import * as analysis from '../../application/analysis.js';
-import { parse, withCtx, type HttpDeps } from '../context.js';
+import { parse, runner, withCtx, type HttpDeps } from '../context.js';
 import * as s from '../schemas.js';
 
 const idParam = z.object({ id: s.uuid });
@@ -14,10 +14,10 @@ export function analysisRoutes(app: FastifyInstance, deps: HttpDeps) {
     const b = parse(s.analysisContext, req.body);
     return withCtx(deps, req, (ctx) => analysis.previewContext(ctx, b.scope));
   });
-  app.post('/analysis', async (req, reply) => {
+  app.post('/analysis', { config: { ai: true } }, async (req, reply) => {
     const b = parse(s.analysisRun, req.body);
     reply.code(201);
-    return withCtx(deps, req, (ctx) => analysis.analyze(ctx, ad(), b));
+    return analysis.analyze(runner(deps, req), ad(), b);
   });
   app.get('/analysis', async (req) => ({ items: await withCtx(deps, req, (ctx) => analysis.listAnalyses(ctx)) }));
 
@@ -32,10 +32,10 @@ export function analysisRoutes(app: FastifyInstance, deps: HttpDeps) {
     const { id } = parse(idParam, req.params);
     return withCtx(deps, req, (ctx) => analysis.getChat(ctx, id));
   });
-  app.post('/analysis/chats/:id/messages', async (req) => {
+  app.post('/analysis/chats/:id/messages', { config: { ai: true } }, async (req) => {
     const { id } = parse(idParam, req.params);
     const b = parse(s.chatMessage, req.body);
-    return withCtx(deps, req, (ctx) => analysis.sendMessage(ctx, ad(), id, b));
+    return analysis.sendMessage(runner(deps, req), ad(), id, b);
   });
   app.post('/analysis/chats/:id/save', async (req) => {
     const { id } = parse(idParam, req.params);

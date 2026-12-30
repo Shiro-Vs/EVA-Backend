@@ -209,7 +209,8 @@ Formato único:
 | 422 | `ALREADY_RELEASED` / `RESERVATION_NOT_ACTIVE` | Aplicación ya liberada / reserva consumida |
 | 422 | `SUBSCRIPTION_HAS_ACTIVE_SEATS` / `CONTACT_HAS_ACTIVE_SEATS` | Archivar con plazas activas (D-32) |
 | 422 | `FUTURE_DATE_NOT_ALLOWED` | Fecha de operación posterior a hoy (D-31) |
-| 429 | `RATE_LIMITED` | Demasiadas peticiones |
+| 429 | `RATE_LIMITED` | Demasiadas peticiones de la misma persona en un minuto (300 en total, 30 en las rutas que usan la IA). La cabecera `Retry-After` dice cuántos segundos esperar |
+| 503 | `SERVICE_UNAVAILABLE` | La base no responde o no quedan conexiones libres; es pasajero, se puede reintentar |
 | 500 | `INTERNAL_ERROR` | Error no previsto (sin detalles internos) |
 
 Una operación fallida **no deja efectos parciales**.
@@ -416,7 +417,7 @@ El contrato completo y vigente es `EVA-Backend/openapi.json` (240 operaciones ba
 | Ruta | Autenticación | Para qué |
 | --- | --- | --- |
 | `GET /healthz` · `GET /readyz` | Ninguna | Salud del proceso (con commit y rama de Render si están presentes) y de la conexión a la base |
-| `POST /jobs/daily` | Cabecera `x-cron-secret` | Respaldos automáticos, purga de originales > 90 días, exportaciones vencidas y cuentas marcadas para eliminar. Responde un resumen |
+| `POST /jobs/daily` | Cabecera `x-cron-secret` | Respaldos automáticos, purga de originales > 90 días, exportaciones vencidas, cuentas marcadas para eliminar y los archivos suyos que faltara borrar. Responde un resumen |
 | `POST /webhooks/resend` | Firma Svix (`svix-id`, `svix-timestamp`, `svix-signature`) | Aviso `email.received`: la API lee el correo en Resend, resuelve al dueño por la dirección y crea un documento propuesto. Responde `{accepted, duplicate}`; una dirección desconocida responde `{accepted:false}` sin detalle. Si falta el secreto, la ruta no existe (404). Un fallo de Resend responde 500 para que reintente |
 | `POST /v1/suggestions` | Token | Envía una sugerencia por correo al desarrollador (D-71). 5 por hora por persona; 503 si el correo no está configurado |
 | `GET /v1/tips/today` | Token | Consejo del día con IA (D-70) |

@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import type { Analyst } from '../infra/capture/ports.js';
 import { rows } from '../infra/db/db.js';
-import type { Ctx } from './context.js';
+import type { Run } from './context.js';
 
 export interface SmartSuggestion {
   categoryId: string;
@@ -180,21 +180,34 @@ async function askAi(
  * 2) Respaldo con IA (Gemini) solo si la capa determinista no encontró una coincidencia fuerte.
  */
 export async function suggestSmartCategories(
-  ctx: Ctx,
+  run: Run,
   input: SmartSuggestInput,
   analyst: Analyst,
 ): Promise<{ suggestions: SmartSuggestion[]; autoAssign: SmartSuggestion | null }> {
   const cleanText = input.text.trim();
   if (cleanText.length < 2) return { suggestions: [], autoAssign: null };
 
-  const cats = await rows<CatRow>(ctx.trx, sql<CatRow>`
-    select c.id, c.name, c.parent_id, p.name as parent_name
-    from category c
-    left join category p on p.id = c.parent_id and p.owner_id = c.owner_id
-    where c.owner_id = ${ctx.ownerId} and c.status = 'active'
-      and (c.parent_id is null or p.status = 'active')
-      and (${input.direction ?? null}::text is null or c.kind = 'both' or c.kind = ${input.direction ?? null})
-    order by coalesce(p.name, c.name), c.parent_id nulls first, c.name`);
+  // Las lecturas van juntas y se cierran antes de consultar a la IA, para no ocupar una conexión mientras responde.
+  const { cats, history } = await run(async (ctx) => ({
+    cats: await rows<CatRow>(ctx.trx, sql<CatRow>`
+      select c.id, c.name, c.parent_id, p.name as parent_name
+      from category c
+      left join category p on p.id = c.parent_id and p.owner_id = c.owner_id
+      where c.owner_id = ${ctx.ownerId} and c.status = 'active'
+        and (c.parent_id is null or p.status = 'active')
+        and (${input.direction ?? null}::text is null or c.kind = 'both' or c.kind = ${input.direction ?? null})
+      order by coalesce(p.name, c.name), c.parent_id nulls first, c.name`),
+    history: await rows<HistRow>(ctx.trx, sql<HistRow>`
+      select o.description, o.category_id
+      from financial_operation o
+      where o.owner_id = ${ctx.ownerId}
+        and o.status = 'confirmed'
+        and o.category_id is not null
+        and o.description <> ''
+        ${input.direction ? sql`and o.kind = ${input.direction}` : sql`and o.kind in ('income', 'expense')`}
+      order by o.occurred_on desc, o.created_at desc
+      limit 150`),
+  }));
 
   if (cats.length === 0) return { suggestions: [], autoAssign: null };
 
@@ -210,17 +223,6 @@ export async function suggestSmartCategories(
 
   const textNorm = normalize(cleanText);
   const textTokens = tokenize(cleanText);
-
-  const history = await rows<HistRow>(ctx.trx, sql<HistRow>`
-    select o.description, o.category_id
-    from financial_operation o
-    where o.owner_id = ${ctx.ownerId}
-      and o.status = 'confirmed'
-      and o.category_id is not null
-      and o.description <> ''
-      ${input.direction ? sql`and o.kind = ${input.direction}` : sql`and o.kind in ('income', 'expense')`}
-    order by o.occurred_on desc, o.created_at desc
-    limit 150`);
 
   const histScores = scoreHistoryMatch(textNorm, textTokens, history);
   const scored = new Map<string, SmartSuggestion>();

@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodType } from 'zod';
 import { ZodError } from 'zod';
-import type { Ctx } from '../application/context.js';
+import type { Ctx, Run } from '../application/context.js';
 import { ensureProfile } from '../application/profile.js';
 import { todayIn, zoneOr } from '../domain/localDate.js';
 import type { AuthUser, Authenticator } from '../infra/auth/auth.js';
@@ -80,6 +80,9 @@ export async function withCtx<T>(deps: HttpDeps, req: FastifyRequest, fn: (ctx: 
     return fn(buildCtx(deps, user, trx, timezone));
   });
 }
+
+/** Para los casos de uso con varias transacciones cortas (los que esperan a la IA). */
+export const runner = (deps: HttpDeps, req: FastifyRequest): Run => (fn) => withCtx(deps, req, fn);
 
 /** Escritura con efectos financieros: exige Idempotency-Key y guarda la respuesta junto a los efectos. */
 export async function withIdempotency(

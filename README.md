@@ -8,7 +8,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Fastify](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Supabase-4169E1?logo=postgresql&logoColor=white)
-![Tests](https://img.shields.io/badge/pruebas-582-2EA44F)
+![Tests](https://img.shields.io/badge/pruebas-594-2EA44F)
 ![Estado](https://img.shields.io/badge/estado-en%20producci%C3%B3n-0369B2)
 
 [Documentación](docs/README.md) · [Mapa interactivo](docs/mapa-eva.html) · [Pendientes](docs/PENDIENTES.md) · [Contrato OpenAPI](openapi.json)
@@ -84,6 +84,7 @@ Las variables se validan con Zod al arrancar: si falta o sobra algo, **el proces
 | Identidad | `AUTH_MODE` (`dev` o `jwks`), `AUTH_JWKS_URL`, `AUTH_ISSUER`, `AUTH_AUDIENCE` |
 | Archivos y respaldos | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `STORAGE_BUCKET`, `BACKUP_ENCRYPTION_KEY` |
 | IA y captura | `EXTRACTOR`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_ANALYSIS_MODEL`, `CAPTURE_DAILY_LIMIT`, `CAPTURE_MAX_MB` |
+| Límite de peticiones | `RATE_LIMIT_PER_MINUTE` (300), `RATE_LIMIT_AI_PER_MINUTE` (30), por persona |
 | Correo | `RESEND_API_KEY`, `MAIL_FROM`, `SUGGESTIONS_TO`, `INBOX_DOMAIN`, `RESEND_WEBHOOK_SECRET`, `RESEND_RECEIVE_KEY` |
 | Tareas | `CRON_SECRET` |
 
