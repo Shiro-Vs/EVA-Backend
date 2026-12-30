@@ -93,7 +93,7 @@ export async function createSubscription(ctx: Ctx, i: SubscriptionInput & { conf
     const a = await one(ctx.trx, sql`select 1 from account where owner_id = ${ctx.ownerId} and id = ${i.preferredAccountId}`);
     if (!a) throw notFound('Account');
   }
-  if (i.categoryId) await assertActiveCategory(ctx, i.categoryId);
+  if (i.categoryId) await assertActiveCategory(ctx, i.categoryId, 'expense');
   const capacity = i.mode === 'personal' ? 1 : i.capacity;
   const sub = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
     insert into subscription (owner_id, name, provider, mode, capacity, preferred_account_id, color, icon, category_id)
@@ -227,7 +227,7 @@ export async function patchSubscription(ctx: Ctx, id: string, version: number, p
     const a = await one(ctx.trx, sql`select 1 from account where owner_id = ${ctx.ownerId} and id = ${p.preferredAccountId}`);
     if (!a) throw notFound('Account');
   }
-  if (p.categoryId) await assertActiveCategory(ctx, p.categoryId);
+  if (p.categoryId) await assertActiveCategory(ctx, p.categoryId, 'expense');
   let nextCapacity = cur.capacity;
   if (p.capacity !== undefined) {
     if (cur.mode === 'personal' && p.capacity !== 1) {
@@ -264,17 +264,7 @@ export async function archiveSubscription(ctx: Ctx, id: string) {
     select count(*) as n from credit_reservation where owner_id = ${ctx.ownerId} and target_subscription_id = ${id} and status = 'active'`);
   if (Number(res!.n) > 0) throw unprocessable('SUBSCRIPTION_HAS_RESERVATIONS', 'Hay crédito reservado para este servicio: muévelo a otro servicio o libéralo antes de archivar');
   await sql`update subscription set status = 'archived' where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
-  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'subscription.archive', entityType: 'subscription', entityId: id });
-  return getSubscription(ctx, id);
-}
-
-/** Restaura un servicio archivado a activo. (Un servicio suspendido se reactiva mediante cambio de calendario). */
-export async function restoreSubscription(ctx: Ctx, id: string) {
-  const s = await one<{ id: string; status: string }>(ctx.trx, sql<{ id: string; status: string }>`select id, status from subscription where owner_id = ${ctx.ownerId} and id = ${id} for update`);
-  if (!s) throw notFound('Subscription');
-  if (s.status !== 'archived') throw unprocessable('SUBSCRIPTION_NOT_ARCHIVED', 'Solo un servicio archivado se puede restaurar');
-  await sql`update subscription set status = 'active' where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
-  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'subscription.restore', entityType: 'subscription', entityId: id });
+  await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'subscription.archive', entityType: 'subscription', entityId: id, changes: { archivedOn: formatISO(ctx.today) } });
   return getSubscription(ctx, id);
 }
 
@@ -312,6 +302,17 @@ async function inspectSubscriptionDelete(ctx: Ctx, id: string) {
            coalesce(sum(amount) filter (where status = 'active'), 0.00) as active_amount
     from credit_reservation where owner_id = ${ctx.ownerId} and target_subscription_id = ${id}`);
 
+  // Lo ya pagado (y lo reservado) por cada contacto vuelve a su saldo a favor al borrar los cargos: se avisa antes, con importes (D-92).
+  const creditRows = await rows<{ contact_id: string; contact_name: string; amount: string }>(ctx.trx, sql<{ contact_id: string; contact_name: string; amount: string }>`
+    select ct.id as contact_id, ct.name as contact_name, sum(x.amount) as amount
+    from (select a.receipt_id, a.amount from payment_allocation a where a.owner_id = ${ctx.ownerId} and a.status = 'active' and a.obligation_id = any(${obligationIds}::uuid[])
+          union all
+          select r.receipt_id, r.amount from credit_reservation r where r.owner_id = ${ctx.ownerId} and r.status = 'active' and r.target_subscription_id = ${id}) x
+    join receipt rc on rc.id = x.receipt_id and rc.owner_id = ${ctx.ownerId} and rc.status = 'active'
+    join contact ct on ct.id = rc.contact_id and ct.owner_id = rc.owner_id
+    group by ct.id, ct.name having sum(x.amount) > 0 order by lower(ct.name)`);
+  const creditToContacts = creditRows.map((r) => ({ contactId: r.contact_id, contactName: r.contact_name, amount: formatMoney(parseMoney(r.amount)) }));
+
   const calRow = await one<{ n: string }>(ctx.trx, sql<{ n: string }>`
     select count(*) as n from calendar_change where owner_id = ${ctx.ownerId} and subscription_id = ${id}`);
 
@@ -320,7 +321,10 @@ async function inspectSubscriptionDelete(ctx: Ctx, id: string) {
         select b.contact_id, ct.name as contact_name, b.obligation_id, b.pending_amount as pending
         from v_obligation_balance b
         join contact ct on ct.id = b.contact_id and ct.owner_id = b.owner_id
-        where b.owner_id = ${ctx.ownerId} and b.obligation_id = any(${obligationIds}::uuid[]) and b.pending_amount > 0
+        join member_charge mc on mc.obligation_id = b.obligation_id
+        join billing_cycle c on c.id = mc.cycle_id and c.owner_id = mc.owner_id
+        -- El cargo de un ciclo que no empezó no es deuda: al eliminar el servicio simplemente desaparece (D-96).
+        where b.owner_id = ${ctx.ownerId} and b.obligation_id = any(${obligationIds}::uuid[]) and b.pending_amount > 0 and c.start_date <= ${formatISO(ctx.today)}::date
         order by lower(ct.name), b.obligation_id`)
     : [];
 
@@ -377,6 +381,8 @@ async function inspectSubscriptionDelete(ctx: Ctx, id: string) {
     },
     pendingDebts,
     totalPendingDebt,
+    creditToContacts,
+    totalCreditToContacts: formatMoney(creditRows.reduce((a, r) => a + parseMoney(r.amount), 0n)),
   };
 }
 
@@ -389,6 +395,8 @@ export async function previewDeleteSubscription(ctx: Ctx, id: string) {
     impact: info.impact,
     pendingDebts: info.pendingDebts.map(({ contactId, contactName, chargesCount, amount }) => ({ contactId, contactName, chargesCount, amount })),
     totalPendingDebt: info.totalPendingDebt,
+    creditToContacts: info.creditToContacts,
+    totalCreditToContacts: info.totalCreditToContacts,
   };
 }
 
@@ -442,7 +450,7 @@ export async function deleteSubscription(ctx: Ctx, id: string, opts?: { force?: 
   await sql`delete from subscription where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
   await audit(ctx.trx, {
     ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'subscription.delete', entityType: 'subscription', entityId: id,
-    changes: { name: info.sub.name, ...(opts?.force ? { force: true, unpaidHandling: opts.unpaidHandling ?? null, convertedLoans: convertedLoans.length } : {}) },
+    changes: { name: info.sub.name, ...(opts?.force ? { force: true, unpaidHandling: opts.unpaidHandling ?? null, convertedLoans: convertedLoans.length, creditToContacts: info.totalCreditToContacts } : {}) },
   });
   return convertedLoans.length > 0 ? { id, deleted: true as const, convertedLoans } : { id, deleted: true as const };
 }

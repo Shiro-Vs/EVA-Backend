@@ -5,7 +5,8 @@ import * as backups from '../../application/backups.js';
 import { purgeExpired } from '../../application/capture.js';
 import { purgeDeletedUsers } from '../../application/account.js';
 import { purgeExpiredExports } from '../../application/exports.js';
-import { todayIn } from '../../domain/localDate.js';
+import { todayIn, zoneOr } from '../../domain/localDate.js';
+import { timezoneOf } from '../../application/profile.js';
 import { inTx, rows } from '../../infra/db/db.js';
 import { sql } from 'kysely';
 import { AppError } from '../errors.js';
@@ -57,7 +58,8 @@ export function backupRoutes(app: FastifyInstance, deps: HttpDeps) {
 }
 
 /**
- * Trabajo diario (Railway cron u otro): crea las copias automáticas que toquen y elimina los originales de captura vencidos.
+ * Trabajo diario (cron-job.org, D-79): crea las copias automáticas que toquen, elimina los originales de captura vencidos y purga las claves
+ * de idempotencia de más de 7 días. El fallo de un usuario no impide atender a los demás.
  * No usa token de usuario: se autentica con un secreto compartido y nunca ejecuta cobros ni pagos.
  */
 export function jobRoutes(root: FastifyInstance, deps: HttpDeps) {
@@ -75,15 +77,24 @@ export function jobRoutes(root: FastifyInstance, deps: HttpDeps) {
     const auto = await backups.runDueBackups({ db: deps.db, now: deps.now, timeZone: deps.timeZone, previewSecret: deps.previewSecret, backup: bk });
     const owners = await rows<{ owner_id: string }>(deps.db, sql`select distinct owner_id from source_document where file_key is not null`);
     let purged = 0;
+    let purgeFailed = 0;
     for (const o of owners) {
-      purged += await inTx(deps.db, async (trx) => {
-        const ctx = { trx, ownerId: o.owner_id, actorId: o.owner_id, today: todayIn(deps.timeZone, deps.now()), nowMs: deps.now().getTime(), previewSecret: deps.previewSecret };
-        return (await purgeExpired(ctx, deps.capture, 90)).deleted;
-      });
+      try {
+        purged += await inTx(deps.db, async (trx) => {
+          const ctx = { trx, ownerId: o.owner_id, actorId: o.owner_id, today: todayIn(zoneOr(await timezoneOf(trx, o.owner_id), deps.timeZone), deps.now()), nowMs: deps.now().getTime(), previewSecret: deps.previewSecret };
+          return (await purgeExpired(ctx, deps.capture, 90)).deleted;
+        });
+      } catch (err) {
+        purgeFailed += 1;
+        req.log.error({ err }, 'originals purge failed for one owner');
+      }
     }
+    // Los reintentos solo tienen sentido en minutos u horas: el resultado guardado se conserva 7 días (0005).
+    const weekAgo = new Date(deps.now().getTime() - 7 * 86_400_000).toISOString();
+    const idempotencyPurged = (await rows<{ key: string }>(deps.db, sql`delete from idempotency_record where created_at < ${weekAgo}::timestamptz returning key`)).length;
     const exportsExpired = await purgeExpiredExports({ db: deps.db, now: deps.now, files: deps.capture.files });
     const tombstones = await purgeDeletedUsers(deps.db, deps.now());
-    return reply.send({ backups: auto, originalsPurged: purged, exportsExpired, deletedAccountMarksCleared: tombstones });
+    return reply.send({ backups: auto, originalsPurged: purged, originalsPurgeFailed: purgeFailed, idempotencyPurged, exportsExpired, deletedAccountMarksCleared: tombstones });
   });
   });
 }

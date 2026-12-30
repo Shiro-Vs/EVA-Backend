@@ -81,7 +81,7 @@ Hasta completar los pasos 1–5 la ruta responde 404, así que no hay riesgo. Se
 
 - Modelo `gemini-2.5-flash` desde la API (`GEMINI_API_KEY`, solo servidor; `GEMINI_ANALYSIS_MODEL` opcional si se quiere separar el modelo de análisis).
 - Usos: extraer movimientos de comprobantes (imagen, PDF, texto), análisis con chat, consejo del día y respaldo en sugerencia inteligente de categorías (`POST /v1/categories/suggest` en modo JSON estricto, con presupuesto de razonamiento desactivado).
-- **Cuota:** 30 usos diarios por usuario (`CAPTURE_DAILY_LIMIT`). Si la clave falta o la cuota de Google se agota, la captura cae al extractor heurístico (reglas de texto), la sugerencia de categorías opera solo con nombre + historial y el análisis informa que no está disponible.
+- **Cuota:** 30 usos diarios por usuario (`CAPTURE_DAILY_LIMIT`). Si la clave falta o la cuota de Google se agota, el comprobante queda como «fallido» para reintentarlo o registrarlo a mano (no hay lector alternativo, D-98), la sugerencia de categorías opera solo con nombre + historial y el análisis informa que no está disponible.
 - **Privacidad:** el análisis recibe cifras ya calculadas por la API; el modelo **no calcula dinero**. Los comprobantes se envían para leerse y los originales se borran a los 90 días.
 
 ## 7. Tarea diaria (cron-job.org)

@@ -60,8 +60,8 @@ EVA-Backend/
 │  ├─ http/                    # rutas /v1, esquemas Zod, errores, contrato OpenAPI
 │  ├─ config/                  # variables de entorno validadas al arrancar
 │  └─ main.ts                  # ejecuta auto-migración SQL y levanta Fastify
-├─ test/                       # api/ (PostgreSQL real) y unit/ — 523 pruebas (49 archivos)
-├─ openapi.json                # contrato generado: 239 operaciones /v1
+├─ test/                       # api/ (PostgreSQL real) y unit/ — 582 pruebas (52 archivos)
+├─ openapi.json                # contrato generado: 240 operaciones /v1
 └─ render.yaml                 # Blueprint de despliegue
 ```
 

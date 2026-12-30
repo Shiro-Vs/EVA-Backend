@@ -1,8 +1,8 @@
-import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import * as capture from '../../application/capture.js';
-import { todayIn } from '../../domain/localDate.js';
+import { todayIn, zoneOr } from '../../domain/localDate.js';
+import { timezoneOf } from '../../application/profile.js';
 import { inTx } from '../../infra/db/db.js';
 import { AppError } from '../errors.js';
 import { buildCtx, ifMatch, parse, withCtx, withIdempotency, type HttpDeps } from '../context.js';
@@ -116,11 +116,12 @@ export function captureRoutes(app: FastifyInstance, deps: HttpDeps) {
   app.post('/capture/proposals/accept-batch', async (req) => {
     const body = parse(s.proposalBatch, req.body);
     const user = req.user!;
+    const timezone = (await inTx(deps.db, (trx) => timezoneOf(trx, user.userId))) ?? deps.timeZone;
     const accepted: unknown[] = [];
     const failed: Array<{ id: string; code: string; message: string; details?: unknown }> = [];
     for (const item of body.items) {
       try {
-        const r = await inTx(deps.db, async (trx) => capture.acceptProposal(buildCtx(deps, user, trx), item.id, { previewToken: item.previewToken, acknowledgeDuplicates: item.acknowledgeDuplicates }));
+        const r = await inTx(deps.db, async (trx) => capture.acceptProposal(buildCtx(deps, user, trx, timezone), item.id, { previewToken: item.previewToken, acknowledgeDuplicates: item.acknowledgeDuplicates }));
         accepted.push({ id: item.id, operationId: r.operation.id, alreadyAccepted: r.alreadyAccepted });
       } catch (e) {
         if (e instanceof AppError) failed.push({ id: item.id, code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) });
@@ -146,12 +147,12 @@ export function captureRoutes(app: FastifyInstance, deps: HttpDeps) {
 
 interface InboundMail { to: string; from?: string; subject?: string; text?: string; messageId?: string; attachments?: Array<{ filename?: string; mime: string; contentBase64: string }> }
 
-/** Procesa un correo ya normalizado: resuelve al dueño por la dirección de recepción y lo manda a la captura. Compartido por todos los proveedores. */
+/** Procesa un correo ya normalizado: resuelve al dueño por la dirección de recepción y lo manda a la captura. Un proveedor nuevo solo tiene que traducir su aviso a este formato. */
 async function ingestInbound(deps: HttpDeps, b: InboundMail) {
   const out = await inTx(deps.db, async (trx) => {
     const ownerId = await capture.ownerOfAddress(trx, b.to);
     if (!ownerId) return null; // dirección desconocida o revocada: se descarta en silencio (no revela cuáles existen)
-    const ctx = { trx, ownerId, actorId: ownerId, today: todayIn(deps.timeZone, deps.now()), nowMs: deps.now().getTime(), previewSecret: deps.previewSecret };
+    const ctx = { trx, ownerId, actorId: ownerId, today: todayIn(zoneOr(await timezoneOf(trx, ownerId), deps.timeZone), deps.now()), nowMs: deps.now().getTime(), previewSecret: deps.previewSecret };
     const att = b.attachments?.find((a) => ALLOWED.test(a.mime) && !a.mime.startsWith('text/'));
     const bytes = att ? decode(att.contentBase64) : null;
     if (!bytes && !(b.text && b.text.trim())) return { accepted: false as const };
@@ -165,21 +166,10 @@ async function ingestInbound(deps: HttpDeps, b: InboundMail) {
 const addressOf = (v: string) => (/<([^>]+)>/.exec(v)?.[1] ?? v).trim().toLowerCase();
 
 /**
- * Correo entrante (D-52): el proveedor de correo, cualquiera que sea, reenvía aquí un JSON normalizado.
- * No usa el token del usuario: se autentica con un secreto compartido y resuelve al propietario por la dirección de recepción.
+ * Correo entrante (D-52). No usa el token del usuario: se autentica con la firma del proveedor y resuelve al propietario
+ * por la dirección de recepción.
  */
 export function inboundRoutes(app: FastifyInstance, deps: HttpDeps) {
-  app.post('/webhooks/email', async (req, reply) => {
-    const secret = deps.capture.inboundSecret;
-    if (!secret) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Route not found', requestId: req.id } });
-    const given = Buffer.from(String(req.headers['x-inbound-secret'] ?? ''));
-    const want = Buffer.from(secret);
-    if (given.length !== want.length || !timingSafeEqual(given, want)) throw new AppError(401, 'UNAUTHENTICATED', 'Invalid inbound secret');
-    const b = parse(s.captureInboundEmail, req.body);
-    const out = await ingestInbound(deps, b);
-    return reply.status(202).send(out);
-  });
-
   // Resend (Receiving): el aviso trae solo metadatos y va firmado (Svix); el contenido se pide a la API de Resend.
   // Se necesita el cuerpo CRUDO para comprobar la firma, por eso este parser solo vale dentro de esta ruta.
   void app.register(async (scope) => {

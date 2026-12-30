@@ -17,7 +17,7 @@ Este conjunto es la **fuente de verdad del producto**: reglas numeradas, algorit
 | 6 Pulido y lanzamiento por APK | Hecha: en producción desde nov 2026 |
 | 7 Dólares, tipo de cambio y acceso de amigos | **Pendiente** (P-09, P-10) |
 
-Medidas actuales: 239 operaciones `/v1`, 28 migraciones SQL, 523 pruebas de backend (49 archivos) y 471 de frontend (20 suites).
+Medidas actuales: 240 operaciones `/v1`, 28 migraciones SQL, 582 pruebas de backend (52 archivos) y 471 de frontend (20 suites).
 
 ## Cómo se relaciona con el resto de la documentación
 

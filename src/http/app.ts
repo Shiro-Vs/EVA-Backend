@@ -141,7 +141,6 @@ export function buildApp({ pool, env, now = () => new Date(), authenticator, log
       files: files ?? (env.STORAGE_BUCKET ? createSupabaseStore({ url: env.SUPABASE_URL!, serviceKey: env.SUPABASE_SERVICE_ROLE_KEY!, bucket: env.STORAGE_BUCKET }) : createDiskStore(env.STORAGE_DIR)),
       inboxDomain: env.INBOX_DOMAIN,
       dailyLimit: env.CAPTURE_DAILY_LIMIT,
-      inboundSecret: env.INBOUND_SECRET,
       maxBytes: Math.floor(env.CAPTURE_MAX_MB * 1024 * 1024),
     },
     backup: { key: env.BACKUP_ENCRYPTION_KEY ? Buffer.from(env.BACKUP_ENCRYPTION_KEY, 'hex') : null },

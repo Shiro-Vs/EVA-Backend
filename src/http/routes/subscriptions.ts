@@ -80,7 +80,7 @@ export function subscriptionRoutes(app: FastifyInstance, deps: HttpDeps) {
   });
   app.post('/subscriptions/:id/restore', async (req) => {
     const { id } = parse(idParam, req.params);
-    return withCtx(deps, req, (ctx) => subs.restoreSubscription(ctx, id));
+    return withCtx(deps, req, (ctx) => calendar.restoreSubscription(ctx, id));
   });
   app.post('/subscriptions/:id/delete/preview', async (req) => {
     const { id } = parse(idParam, req.params);

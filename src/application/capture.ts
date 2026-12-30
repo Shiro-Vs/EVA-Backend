@@ -9,7 +9,7 @@ import { audit } from '../infra/audit.js';
 import { ExtractorError, type Extractor, type FileStore } from '../infra/capture/ports.js';
 import { one, rows } from '../infra/db/db.js';
 import { checkPreviewToken, makePreviewToken } from '../infra/preview.js';
-import { assertActiveCategory } from './categories.js';
+import { assertActiveCategory, usableCategory } from './categories.js';
 import { ts, type Ctx } from './context.js';
 import type { Deduction } from './goals.js';
 import { createOperation, getOperation, requireOwned, reverseOperationCore } from './operations.js';
@@ -228,10 +228,12 @@ export async function processDocument(ctx: Ctx, deps: CaptureDeps, id: string) {
 async function createProposal(ctx: Ctx, docId: string, mv: ExtractedMovement, confidence: number, warnings: string[], pre: { accountId: string | null; categoryId: string | null; contactId: string | null }) {
   const description = [mv.counterparty, mv.concept].filter(Boolean).join(' · ') || null;
   const draft = { direction: mv.direction, amount: mv.amount, occurredOn: mv.occurredOn, accountId: pre.accountId, toAccountId: null, currency: mv.currency.toUpperCase() };
+  // La regla del remitente no sabe si llega un ingreso o un gasto: su categoría solo se usa si sirve para este.
+  const categoryId = mv.direction === 'transfer' ? pre.categoryId : await usableCategory(ctx, pre.categoryId, mv.direction);
   const r = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
     insert into movement_proposal (owner_id, document_id, direction, amount, currency, occurred_on, occurred_time, counterparty, channel, operation_ref, concept, suggested_category, items, account_id, category_id, contact_id, description, missing, warnings, confidence)
     values (${ctx.ownerId}, ${docId}, ${mv.direction}, ${mv.amount}, ${draft.currency}, ${mv.occurredOn}, ${mv.occurredTime}, ${mv.counterparty}, ${mv.channel}, ${mv.operationId}, ${mv.concept}, ${mv.suggestedCategory}, ${JSON.stringify(mv.items)}::jsonb,
-      ${pre.accountId}, ${pre.categoryId}, ${pre.contactId}, ${description}, ${JSON.stringify(missingForAccept(draft))}::jsonb, ${JSON.stringify(warnings)}::jsonb, ${confidence}) returning id`);
+      ${pre.accountId}, ${categoryId}, ${pre.contactId}, ${description}, ${JSON.stringify(missingForAccept(draft))}::jsonb, ${JSON.stringify(warnings)}::jsonb, ${confidence}) returning id`);
   await refreshDuplicates(ctx, r!.id);
   return r!.id;
 }
@@ -363,7 +365,10 @@ export async function patchProposal(ctx: Ctx, id: string, version: number, i: Pr
   if (i.accountId) await requireOwned(ctx, 'account', i.accountId);
   if (i.toAccountId) await requireOwned(ctx, 'account', i.toAccountId);
   if (i.contactId) await requireOwned(ctx, 'contact', i.contactId);
-  if (i.categoryId) await assertActiveCategory(ctx, i.categoryId);
+  if (i.categoryId) {
+    const direction = i.direction ?? p.direction;
+    await assertActiveCategory(ctx, i.categoryId, direction === 'transfer' ? undefined : direction);
+  }
   const has = <K extends keyof ProposalPatch>(k: K) => k in i;
   const next = {
     direction: i.direction ?? p.direction,
@@ -402,7 +407,7 @@ export async function previewAccept(ctx: Ctx, id: string) {
   return { valid: view.canAccept, missing: view.missing, effects, duplicates: view.duplicates, proposal: view, previewToken: token };
 }
 
-export interface AcceptInput { previewToken: string; acknowledgeDuplicates?: boolean; goalDeductions?: Deduction[]; acceptReserveShortfall?: boolean }
+export interface AcceptInput { previewToken: string; acknowledgeDuplicates?: boolean; goalDeductions?: Deduction[]; acceptReserveShortfall?: boolean; acceptNegativeBalance?: boolean }
 
 /** Aceptar es atómico e idempotente: dos veces no duplican (RN-CA02). */
 export async function acceptProposal(ctx: Ctx, id: string, i: AcceptInput) {
@@ -419,7 +424,7 @@ export async function acceptProposal(ctx: Ctx, id: string, i: AcceptInput) {
   const op = await createOperation(ctx, {
     kind: p.direction, accountId: p.account_id!, ...(p.direction === 'transfer' ? { toAccountId: p.to_account_id! } : {}), amount: m(p.amount!), date: p.occurred_on!, time: p.occurred_time ? p.occurred_time.slice(0, 5) : null,
     description: p.description ?? '', categoryId: p.category_id, contactId: p.contact_id, source: SOURCE_OF[doc.origin as keyof typeof SOURCE_OF],
-    ...(i.goalDeductions ? { goalDeductions: i.goalDeductions } : {}), ...(i.acceptReserveShortfall ? { acceptReserveShortfall: true } : {}),
+    ...(i.goalDeductions ? { goalDeductions: i.goalDeductions } : {}), ...(i.acceptReserveShortfall ? { acceptReserveShortfall: true } : {}), ...(i.acceptNegativeBalance ? { acceptNegativeBalance: true } : {}),
   });
   await sql`update movement_proposal set status = 'accepted', operation_id = ${op.id}, decided_at = ${new Date(ctx.nowMs).toISOString()} where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
   await sql`insert into evidence_link (owner_id, document_id, operation_id) values (${ctx.ownerId}, ${p.document_id}, ${op.id}) on conflict do nothing`.execute(ctx.trx);

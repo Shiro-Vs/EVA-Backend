@@ -37,6 +37,14 @@ export function formatISO(ld: LocalDate): string {
 export const addDays = (ld: LocalDate, n: number): LocalDate => ld + n;
 export const diffDays = (a: LocalDate, b: LocalDate): number => a - b; // a − b
 
+/** ¿Es una zona horaria IANA que este servidor conoce? */
+export function isTimeZone(tz: string): boolean {
+  try { new Intl.DateTimeFormat('en-CA', { timeZone: tz }); return true; } catch { return false; }
+}
+
+/** Zona del usuario, o la del servidor si falta o no es válida. */
+export const zoneOr = (tz: string | null | undefined, fallback: string): string => (tz && isTimeZone(tz) ? tz : fallback);
+
 /** Fecha local de hoy en una zona IANA (p. ej. America/Lima). */
 export function todayIn(timeZone: string, now: Date = new Date()): LocalDate {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);

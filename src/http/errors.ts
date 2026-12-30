@@ -50,6 +50,9 @@ export function fromDatabase(err: unknown): AppError | null {
   if (e.code === '23503') return new AppError(404, 'NOT_FOUND', 'Referenced resource not found');
   if (e.code === '23514') return new AppError(422, 'VALIDATION_ERROR', 'El valor no cumple las reglas permitidas');
   if (e.code === '22007' || e.code === '22008') return new AppError(422, 'VALIDATION_ERROR', 'Fecha u hora inválida');
+  if (e.code === '22003') return new AppError(422, 'VALIDATION_ERROR', 'El importe o número es demasiado grande');
+  // Carácter nulo u otro byte que PostgreSQL no admite en texto ni en JSON.
+  if (e.code === '22021' || e.code === '22P05') return new AppError(422, 'VALIDATION_ERROR', 'El texto contiene caracteres no permitidos');
   if (e.code === '23P01') return new AppError(409, 'CONCURRENT_UPDATE', 'Conflicting concurrent change; retry');
   if (e.code === '40001' || e.code === '40P01') return new AppError(409, 'CONCURRENT_UPDATE', 'Conflicting concurrent change; retry');
   return null;

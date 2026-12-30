@@ -6,6 +6,8 @@ import { audit } from '../infra/audit.js';
 import { one, rows } from '../infra/db/db.js';
 import { parseISO } from '../domain/localDate.js';
 import { ts, type Ctx } from './context.js';
+import { goalsReservedOn } from './goals.js';
+import { assertUniqueName, sameName } from './names.js';
 
 export const DELETED_ACCOUNT_MARKER = '__deleted__';
 export const isDeletedAccountRow = (r: { status: string; icon: string | null }) =>
@@ -81,6 +83,7 @@ export async function createAccount(ctx: Ctx, i: CreateAccountInput) {
     if (i.openingBalance.date) openingDate = parseISO(i.openingBalance.date);
     if (openingDate > ctx.today) throw unprocessable('FUTURE_DATE_NOT_ALLOWED', 'La fecha no puede ser posterior a hoy');
   }
+  await assertUniqueName(ctx, 'account', i.name);
   if (i.isDefault) await sql`update account set is_default = false where owner_id = ${ctx.ownerId} and is_default`.execute(ctx.trx);
 
   const acc = await one<{ id: string }>(ctx.trx, sql<{ id: string }>`
@@ -105,6 +108,7 @@ export async function patchAccount(ctx: Ctx, id: string, version: number, p: Pat
   const cur = await getAccountRow(ctx, id, true);
   if (cur.status !== 'active') throw unprocessable('ACCOUNT_ARCHIVED', 'La cuenta está archivada');
   if (cur.version !== version) throw conflict('CONFLICT_VERSION', 'The account was modified; reload and retry');
+  if (p.name !== undefined && !sameName(p.name, cur.name)) await assertUniqueName(ctx, 'account', p.name, id);
   if (p.isDefault) await sql`update account set is_default = false where owner_id = ${ctx.ownerId} and is_default and id <> ${id}`.execute(ctx.trx);
   await sql`
     update account set name = ${p.name?.trim() ?? cur.name}, color = ${p.color === undefined ? cur.color : p.color}, icon = ${p.icon === undefined ? cur.icon : p.icon},
@@ -114,8 +118,15 @@ export async function patchAccount(ctx: Ctx, id: string, version: number, p: Pat
   return getAccount(ctx, id);
 }
 
+/** Con dinero reservado para metas no se archiva ni se elimina: la meta seguiría contando un dinero que ya no está disponible (D-91). */
+async function assertNoReserves(ctx: Ctx, id: string) {
+  const goals = await goalsReservedOn(ctx, id);
+  if (goals.length > 0) throw unprocessable('ACCOUNT_HAS_RESERVES', `Esta cuenta tiene dinero reservado para ${goals.map((g) => `«${g.name}»`).join(', ')}: libéralo de la meta primero`, { goals });
+}
+
 export async function archiveAccount(ctx: Ctx, id: string) {
   const cur = await getAccountRow(ctx, id, true);
+  await assertNoReserves(ctx, id);
   await sql`update account set status = 'archived', is_default = false where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'account.archive', entityType: 'account', entityId: id });
   const warnings = parseMoney(cur.balance, { allowNegative: true }) !== 0n ? ['ACCOUNT_HAS_BALANCE'] : [];
@@ -123,7 +134,8 @@ export async function archiveAccount(ctx: Ctx, id: string) {
 }
 
 export async function restoreAccount(ctx: Ctx, id: string) {
-  await getAccountRow(ctx, id, true);
+  const cur = await getAccountRow(ctx, id, true);
+  if (cur.status !== 'active') await assertUniqueName(ctx, 'account', cur.name, id);
   await sql`update account set status = 'active' where owner_id = ${ctx.ownerId} and id = ${id}`.execute(ctx.trx);
   await audit(ctx.trx, { ownerId: ctx.ownerId, actorId: ctx.actorId, action: 'account.restore', entityType: 'account', entityId: id });
   return getAccount(ctx, id);
@@ -158,10 +170,15 @@ async function accountUsage(ctx: Ctx, id: string) {
 export async function previewDeleteAccount(ctx: Ctx, id: string) {
   const cur = await getAccountRow(ctx, id);
   const usage = await accountUsage(ctx, id);
+  const reserves = await goalsReservedOn(ctx, id);
   return {
     account: { id: cur.id, name: cur.name, type: cur.type, status: cur.status, balance: formatMoney(parseMoney(cur.balance, { allowNegative: true })) },
     isEmpty: Object.keys(usage).length === 0,
     usage,
+    /** Metas con dinero apartado aquí: mientras haya alguna, no se puede eliminar. */
+    reserves,
+    canDelete: reserves.length === 0,
+    warnings: parseMoney(cur.balance, { allowNegative: true }) !== 0n ? ['ACCOUNT_HAS_BALANCE'] : [],
   };
 }
 
@@ -171,10 +188,16 @@ export async function previewDeleteAccount(ctx: Ctx, id: string) {
  */
 export async function deleteAccount(ctx: Ctx, id: string, opts: { force?: boolean } = {}) {
   const cur = await getAccountRow(ctx, id, true);
+  await assertNoReserves(ctx, id);
   const usage = await accountUsage(ctx, id);
   if (Object.keys(usage).length > 0) {
     if (!opts.force) {
       throw conflict('ACCOUNT_IN_USE', 'La cuenta tiene movimientos o configuración vinculada: no se puede eliminar sin confirmar. Puedes archivarla o forzar su eliminación', { usage });
+    }
+    // Lo apartado por metas ya archivadas no bloquea, pero se libera: si la meta se restaura no debe contar una cuenta eliminada.
+    for (const g of await goalsReservedOn(ctx, id, 'archived')) {
+      await sql`insert into goal_contribution (owner_id, goal_id, account_id, amount, kind, note, created_by)
+                values (${ctx.ownerId}, ${g.goalId}, ${id}, ${formatMoney(-parseMoney(g.reserved))}, 'release', 'Liberado al eliminar la cuenta', ${ctx.actorId})`.execute(ctx.trx);
     }
     await sql`update subscription set preferred_account_id = null where owner_id = ${ctx.ownerId} and preferred_account_id = ${id}`.execute(ctx.trx);
     await sql`update recurring_template set status = 'paused' where owner_id = ${ctx.ownerId} and account_id = ${id} and status = 'active'`.execute(ctx.trx);

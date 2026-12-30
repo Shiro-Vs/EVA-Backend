@@ -104,8 +104,8 @@ Ver [06 §3](06-prestamos-y-tarjetas.md): confirmación por documento/usuario, t
 
 | Regla | Detalle |
 | --- | --- |
-| RN-AR01 | Guardar originales es **configurable**: elegir cuáles guardar y el **plazo de eliminación**. **[C]** |
-| RN-AR02 | Plazo predeterminado propuesto: **90 días** desde la aceptación; configurable y con eliminación manual. **[P D-24]** |
+| RN-AR01 | Los originales se guardan siempre y se eliminan solos al cumplir el plazo; también se pueden borrar a mano. Elegir cuáles guardar no está construido (D-98). **[C]** |
+| RN-AR02 | Plazo fijo: **90 días** desde la aceptación. **[C D-24, D-98]** |
 | RN-AR03 | La retención aplica **al archivo**; no borra pagos ni movimientos. Se conservan los **metadatos mínimos de procedencia y decisión** tras eliminar el original. **[C]** |
 | RN-AR04 | Archivos **privados por propietario** (almacenamiento privado, acceso por URL firmada de corta vida); accesibles también desde la web futura. **[C]** |
 | RN-AR05 | Un documento ligado a **varios movimientos pendientes** no se elimina hasta resolver todos. **[P]** |

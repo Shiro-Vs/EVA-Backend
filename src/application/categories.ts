@@ -131,7 +131,7 @@ export async function restoreCategory(ctx: Ctx, id: string) {
 /** Dónde se usa una categoría: cuenta por tabla. Lo que tiene historial o configuración no se borra (se archiva). */
 const USAGE: Array<[string, string]> = [
   ['financial_operation', 'movimientos'], ['operation_item', 'detalles de movimientos'], ['classification_rule', 'reglas'], ['classification_decision', 'clasificaciones registradas'],
-  ['movement_proposal', 'propuestas de captura'], ['sender_rule', 'reglas por remitente'], ['subscription', 'servicios'], ['budget', 'presupuestos'], ['recurring_template', 'recurrentes'],
+  ['movement_proposal', 'propuestas de captura'], ['sender_rule', 'reglas por remitente'], ['subscription', 'servicios'], ['budget', 'presupuestos'], ['recurring_template', 'recurrentes'], ['receivable', 'cuentas por cobrar'],
 ];
 
 /** Elimina una categoría SOLO si no tiene subcategorías ni uso. Si no, explica por qué y sugiere archivarla. */
@@ -151,8 +151,23 @@ export async function deleteCategory(ctx: Ctx, id: string) {
 }
 
 /** La categoría debe existir, ser del usuario y estar activa para clasificar con ella. */
-export async function assertActiveCategory(ctx: Ctx, id: string) {
-  const c = await one<{ status: string }>(ctx.trx, sql<{ status: string }>`select status from category where owner_id = ${ctx.ownerId} and id = ${id}`);
+/** Con `direction`, además exige que la categoría sirva para ese lado: una solo de ingresos no clasifica un gasto, ni al revés (D-97). */
+export async function assertActiveCategory(ctx: Ctx, id: string, direction?: 'income' | 'expense') {
+  const c = await one<{ status: string; name: string; kind: CategoryKind }>(ctx.trx, sql<{ status: string; name: string; kind: CategoryKind }>`select status, name, kind from category where owner_id = ${ctx.ownerId} and id = ${id}`);
   if (!c) throw notFound('Category');
   if (c.status !== 'active') throw unprocessable('CATEGORY_ARCHIVED', 'La categoría está archivada');
+  if (direction && !kindFits(c.kind, direction)) {
+    throw unprocessable('CATEGORY_KIND_MISMATCH', c.kind === 'income'
+      ? `«${c.name}» es una categoría solo de ingresos: elige otra para este gasto`
+      : `«${c.name}» es una categoría solo de gastos: elige otra para este ingreso`, { categoryId: id, categoryKind: c.kind, direction });
+  }
+}
+
+export const kindFits = (kind: CategoryKind, direction: 'income' | 'expense') => kind === 'both' || kind === direction;
+
+/** La categoría guardada si todavía sirve; si no, ninguna. Para registros que ya no se pueden editar y no deben quedar bloqueados. */
+export async function usableCategory(ctx: Ctx, id: string | null, direction: 'income' | 'expense', opts: { allowArchived?: boolean } = {}): Promise<string | null> {
+  if (!id) return null;
+  const c = await one<{ status: string; kind: CategoryKind }>(ctx.trx, sql<{ status: string; kind: CategoryKind }>`select status, kind from category where owner_id = ${ctx.ownerId} and id = ${id}`);
+  return c && (c.status === 'active' || opts.allowArchived) && kindFits(c.kind, direction) ? id : null;
 }

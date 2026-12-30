@@ -204,6 +204,7 @@ describe('Corregir una operación (RN-V02/V05) y campos sin efecto financiero (R
     expect(opv.links).toEqual({
       receiptId: old.receipt.id, supplierPaymentId: null, refundId: null,
       bankLoanPaymentId: null, loanPaymentId: null, loanDisbursementId: null, cardStatementPaymentId: null, installmentPlanId: null,
+      receivablePaymentId: null, receivableId: null,
     });
     const list = (await api.get(w2.u.token, `/contacts/${w2.ana.id}/receipts`)).body.items;
     expect(list[0]).toMatchObject({ id: old.receipt.id, amount: '30.00', status: 'active', note: 'Yape de Ana', free: '0.00' });

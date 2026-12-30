@@ -42,8 +42,14 @@ export async function ensureProfile(trx: Trx, user: AuthUser) {
   return mapProfile(row);
 }
 
+/** Zona horaria guardada de un propietario, para los trabajos que no llevan sesión (correo entrante, tarea diaria, exportaciones). */
+export async function timezoneOf(trx: Trx, ownerId: string): Promise<string | null> {
+  return (await one<{ timezone: string }>(trx, sql<{ timezone: string }>`select timezone from user_profile where id = ${ownerId}`))?.timezone ?? null;
+}
+
 export interface ProfilePatch {
   displayName?: string;
+  timezone?: string;
   defaultFreeDays?: number;
   exitDaysLimit?: number | null;
   avatarDataUrl?: string | null;
@@ -55,6 +61,7 @@ export async function patchProfile(trx: Trx, userId: string, version: number, p:
   if (cur.version !== version) throw conflict('CONFLICT_VERSION', 'The profile was modified; reload and retry');
   const next = {
     display_name: p.displayName ?? cur.display_name,
+    timezone: p.timezone ?? cur.timezone,
     default_free_days: p.defaultFreeDays ?? cur.default_free_days,
     exit_days_limit: p.exitDaysLimit === undefined ? cur.exit_days_limit : p.exitDaysLimit,
   };
@@ -63,7 +70,7 @@ export async function patchProfile(trx: Trx, userId: string, version: number, p:
   else if (typeof p.avatarDataUrl === 'string') nextPrefs.avatar = p.avatarDataUrl;
   const row = await one<Row>(trx, sql<Row>`
     update user_profile
-    set display_name = ${next.display_name}, default_free_days = ${next.default_free_days}, exit_days_limit = ${next.exit_days_limit},
+    set display_name = ${next.display_name}, timezone = ${next.timezone}, default_free_days = ${next.default_free_days}, exit_days_limit = ${next.exit_days_limit},
         preferences = ${JSON.stringify(nextPrefs)}::jsonb
     where id = ${userId} returning *`);
   if (!row) throw new AppError(500, 'INTERNAL_ERROR', 'Update failed');
