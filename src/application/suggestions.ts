@@ -28,8 +28,8 @@ export function buildSuggestionMail(to: string, s: Sender, i: SuggestionInput, n
   const date = when(now, timeZone);
   const meta = [i.appVersion ? `Versión ${i.appVersion}` : null, i.platform ?? null].filter(Boolean).join(' · ');
   const row = (label: string, value: string) =>
-    `<tr><td style="padding:6px 0;color:#7a7390;font-size:13px;width:92px;vertical-align:top;">${label}</td><td style="padding:6px 0;color:#1d1433;font-size:14px;">${value}</td></tr>`;
-  const email = s.email ? `<a href="mailto:${escapeHtml(s.email)}" style="color:#5b21b6;text-decoration:none;">${escapeHtml(s.email)}</a>` : '<span style="color:#7a7390;">sin correo en la cuenta</span>';
+    `<tr><td style="padding:6px 0;color:#6a5c8e;font-size:13px;width:92px;vertical-align:top;">${label}</td><td style="padding:6px 0;color:#1d1433;font-size:14px;">${value}</td></tr>`;
+  const email = s.email ? `<a href="mailto:${escapeHtml(s.email)}" style="color:#5b21b6;text-decoration:none;">${escapeHtml(s.email)}</a>` : '<span style="color:#6a5c8e;">sin correo en la cuenta</span>';
 
   const html = `<div style="background:#f4f1fa;padding:28px 12px;font-family:Arial,Helvetica,sans-serif;">
   <table role="presentation" align="center" width="100%" style="max-width:560px;background:#ffffff;border-radius:20px;padding:28px;">
@@ -43,11 +43,11 @@ export function buildSuggestionMail(to: string, s: Sender, i: SuggestionInput, n
       <table role="presentation" width="100%" style="border-top:1px solid #e4def0;padding-top:10px;">
         ${row('De', `<strong>${escapeHtml(who)}</strong>`)}
         ${row('Correo', email)}
-        ${row('Cuenta', `<span style="font-family:monospace;font-size:12px;color:#7a7390;">${escapeHtml(s.id)}</span>`)}
+        ${row('Cuenta', `<span style="font-family:monospace;font-size:12px;color:#6a5c8e;">${escapeHtml(s.id)}</span>`)}
         ${meta ? row('App', escapeHtml(meta)) : ''}
         ${row('Fecha', escapeHtml(date))}
       </table>
-      <p style="margin:18px 0 0;font-size:12px;color:#7a7390;">Responde este correo para escribirle directamente${s.email ? ` a ${escapeHtml(s.email)}` : ''}.</p>
+      <p style="margin:18px 0 0;font-size:12px;color:#6a5c8e;">Responde este correo para escribirle directamente${s.email ? ` a ${escapeHtml(s.email)}` : ''}.</p>
     </td></tr>
   </table>
 </div>`;
